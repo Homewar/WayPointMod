@@ -1,10 +1,9 @@
 package com.example.waypoint;
 
+import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.pipeline.DepthStencilState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -27,7 +26,7 @@ import org.joml.Vector4f;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
+import java.util.Optional;
 
 public final class WaypointRenderPipeline implements AutoCloseable {
     private static final WaypointRenderPipeline INSTANCE = new WaypointRenderPipeline();
@@ -37,12 +36,13 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         return INSTANCE;
     }
 
-    // Filled “through walls” (depth test off)
-    private static final RenderPipeline FILLED_THROUGH_WALLS = RenderPipelines.register(
+    // Small depth-tested pointers; the locator handles long-distance navigation.
+    private static final RenderPipeline BLOCK_POINTER = RenderPipelines.register(
             RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
-                    .withLocation(Identifier.fromNamespaceAndPath(WaypointMod.MOD_ID, "pipeline/waypoint_filled_through_walls"))
-                    .withVertexFormat(DefaultVertexFormat.POSITION_COLOR, VertexFormat.Mode.QUADS)
-                    .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+                    .withLocation(Identifier.fromNamespaceAndPath(WaypointMod.MOD_ID, "pipeline/block_pointer"))
+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
+                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                    .withCull(false)
                     .build()
     );
 
@@ -52,6 +52,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
 
     private BufferBuilder buffer;
     private MappableRingBuffer vertexBuffer;
+    private MappableRingBuffer indexBuffer;
 
     public static void init() {
         LevelRenderEvents.AFTER_TRANSLUCENT_FEATURES.register(INSTANCE::extractAndDraw);
@@ -61,169 +62,82 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         renderWaypoints(context);
 
         if (buffer != null) {
-            drawFilledThroughWalls(Minecraft.getInstance(), FILLED_THROUGH_WALLS);
+            drawPointer(Minecraft.getInstance(), BLOCK_POINTER);
         }
     }
 
     private void renderWaypoints(LevelRenderContext context) {
-        if (!WaypointStorage.isEnabled()) return;
-
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null) return;
-
-        var waypoints = WaypointStorage.listForCurrent(mc);
-        if (waypoints.isEmpty()) return;
+        if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null
+                || mc.gui.hud.isHidden()) return;
 
         PoseStack poseStack = context.poseStack();
         if (poseStack == null) return;
-
-        Vec3 cam = mc.gameRenderer.getMainCamera().position();
-
+        Vec3 camera = mc.gameRenderer.mainCamera().position();
         poseStack.pushPose();
-        poseStack.translate(-cam.x, -cam.y, -cam.z);
-
-        if (buffer == null) {
-            buffer = new BufferBuilder(
-                    ALLOCATOR,
-                    FILLED_THROUGH_WALLS.getVertexFormatMode(),
-                    FILLED_THROUGH_WALLS.getVertexFormat()
-            );
+        try {
+            poseStack.translate(-camera.x, -camera.y, -camera.z);
+            Matrix4f matrix = poseStack.last().pose();
+            for (var waypoint : WaypointStorage.listForCurrent(mc)) {
+                double x = waypoint.x + 0.5;
+                double z = waypoint.z + 0.5;
+                double distance = mc.player.position().distanceTo(new Vec3(x, waypoint.y, z));
+                if (distance >= 24.0) continue;
+                float fade = (float) Math.min(1.0, (24.0 - distance) / 8.0);
+                if (buffer == null) {
+                    buffer = new BufferBuilder(ALLOCATOR, BLOCK_POINTER.getPrimitiveTopology(),
+                            BLOCK_POINTER.getVertexFormatBinding(0));
+                }
+                // The tip stays fixed over the saved block, so adjacent blocks remain unambiguous.
+                double tipY = waypoint.y + 1.08;
+                double topY = tipY + 0.22;
+                double radius = 0.14;
+                int red = (waypoint.color >> 16) & 255;
+                int green = (waypoint.color >> 8) & 255;
+                int blue = waypoint.color & 255;
+                // Four shaded faces form a tiny downward pointer, without particles or a beam.
+                for (int face = 0; face < 4; face++) {
+                    double angle = face * Math.PI / 2;
+                    double nextAngle = angle + Math.PI / 2;
+                    float shade = 0.65f + face * 0.10f;
+                    vertex(matrix, x + Math.cos(angle) * radius, topY, z + Math.sin(angle) * radius,
+                            red, green, blue, shade, fade);
+                    vertex(matrix, x + Math.cos(nextAngle) * radius, topY, z + Math.sin(nextAngle) * radius,
+                            red, green, blue, shade, fade);
+                    vertex(matrix, x, tipY, z, red, green, blue, shade, fade);
+                    vertex(matrix, x, tipY, z, red, green, blue, shade, fade);
+                }
+                for (int corner = 3; corner >= 0; corner--) {
+                    double angle = corner * Math.PI / 2;
+                    vertex(matrix, x + Math.cos(angle) * radius, topY, z + Math.sin(angle) * radius,
+                            red, green, blue, 1.0f, fade);
+                }
+            }
+        } finally {
+            poseStack.popPose();
         }
-
-        Matrix4f mat = poseStack.last().pose();
-
-        int minY = mc.level.getMinY();
-        int maxY = mc.level.getMaxY();
-
-        for (var wp : waypoints) {
-            double wx = wp.x + 0.5;
-            double wy = wp.y;
-            double wz = wp.z + 0.5;
-
-            int r = (wp.color >> 16) & 255;
-            int g = (wp.color >> 8) & 255;
-            int b = (wp.color) & 255;
-
-            // marker
-            addFilledBoxDoubleSided(
-                    buffer, mat,
-                    wx - 0.30, wy - 0.30, wz - 0.30,
-                    wx + 0.30, wy + 0.30, wz + 0.30,
-                    r, g, b, (int) (0.45f * 255f)
-            );
-
-            // beam
-            double half = 0.06;
-            addFilledBoxDoubleSided(
-                    buffer, mat,
-                    wx - half, (double) minY, wz - half,
-                    wx + half, (double) maxY, wz + half,
-                    r, g, b, (int) (0.18f * 255f)
-            );
-        }
-
-        poseStack.popPose();
     }
 
-    // ---------- geometry helpers ----------
-
-    private static void addFilledBoxDoubleSided(
-            BufferBuilder buf, Matrix4f mat,
-            double x1, double y1, double z1,
-            double x2, double y2, double z2,
-            int r, int g, int b, int a
-    ) {
-        double minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
-        double minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-        double minZ = Math.min(z1, z2), maxZ = Math.max(z1, z2);
-
-        // 6 faces, each emitted twice (both windings) so it shows even if cull is enabled somewhere.
-
-        // -Z
-        quadBoth(buf, mat,
-                minX, minY, minZ,
-                maxX, minY, minZ,
-                maxX, maxY, minZ,
-                minX, maxY, minZ,
-                r, g, b, a);
-
-        // +Z
-        quadBoth(buf, mat,
-                minX, minY, maxZ,
-                minX, maxY, maxZ,
-                maxX, maxY, maxZ,
-                maxX, minY, maxZ,
-                r, g, b, a);
-
-        // -X
-        quadBoth(buf, mat,
-                minX, minY, minZ,
-                minX, maxY, minZ,
-                minX, maxY, maxZ,
-                minX, minY, maxZ,
-                r, g, b, a);
-
-        // +X
-        quadBoth(buf, mat,
-                maxX, minY, minZ,
-                maxX, minY, maxZ,
-                maxX, maxY, maxZ,
-                maxX, maxY, minZ,
-                r, g, b, a);
-
-        // -Y
-        quadBoth(buf, mat,
-                minX, minY, minZ,
-                minX, minY, maxZ,
-                maxX, minY, maxZ,
-                maxX, minY, minZ,
-                r, g, b, a);
-
-        // +Y
-        quadBoth(buf, mat,
-                minX, maxY, minZ,
-                maxX, maxY, minZ,
-                maxX, maxY, maxZ,
-                minX, maxY, maxZ,
-                r, g, b, a);
+    private void vertex(Matrix4f matrix, double x, double y, double z,
+                        int red, int green, int blue, float shade, float fade) {
+        // A small neutral lift keeps very dark saved colors visible.
+        buffer.addVertex(matrix, (float) x, (float) y, (float) z).setColor(
+                (int) ((red * 0.8f + 40) * shade),
+                (int) ((green * 0.8f + 40) * shade),
+                (int) ((blue * 0.8f + 40) * shade), (int) (230 * fade));
     }
-
-    private static void quadBoth(
-            BufferBuilder buf, Matrix4f mat,
-            double x1, double y1, double z1,
-            double x2, double y2, double z2,
-            double x3, double y3, double z3,
-            double x4, double y4, double z4,
-            int r, int g, int b, int a
-    ) {
-        // forward
-        v(buf, mat, x1, y1, z1, r, g, b, a);
-        v(buf, mat, x2, y2, z2, r, g, b, a);
-        v(buf, mat, x3, y3, z3, r, g, b, a);
-        v(buf, mat, x4, y4, z4, r, g, b, a);
-
-        // reverse
-        v(buf, mat, x4, y4, z4, r, g, b, a);
-        v(buf, mat, x3, y3, z3, r, g, b, a);
-        v(buf, mat, x2, y2, z2, r, g, b, a);
-        v(buf, mat, x1, y1, z1, r, g, b, a);
-    }
-
-    private static void v(BufferBuilder buf, Matrix4f mat, double x, double y, double z, int r, int g, int b, int a) {
-        buf.addVertex(mat, (float) x, (float) y, (float) z).setColor(r, g, b, a);
-    }
-
     // ---------- upload + draw ----------
 
-    private void drawFilledThroughWalls(Minecraft client, RenderPipeline pipeline) {
+    private void drawPointer(Minecraft client, RenderPipeline pipeline) {
         MeshData mesh = buffer.buildOrThrow();
         MeshData.DrawState drawState = mesh.drawState();
         VertexFormat format = drawState.format();
 
         GpuBuffer vertices = upload(drawState, format, mesh);
-        draw(client, pipeline, mesh, drawState, vertices, format);
+        draw(client, pipeline, mesh, drawState, vertices);
 
         vertexBuffer.rotate();
+        indexBuffer.rotate();
         buffer = null;
     }
 
@@ -231,6 +145,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         int bytes = drawState.vertexCount() * format.getVertexSize();
 
         if (vertexBuffer == null || vertexBuffer.size() < bytes) {
+            if (vertexBuffer != null) vertexBuffer.close();
             vertexBuffer = new MappableRingBuffer(
                     () -> WaypointMod.MOD_ID + " waypoint pipeline",
                     GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE,
@@ -238,49 +153,45 @@ public final class WaypointRenderPipeline implements AutoCloseable {
             );
         }
 
-        var encoder = RenderSystem.getDevice().createCommandEncoder();
-        try (GpuBuffer.MappedView mapped = encoder.mapBuffer(
-                vertexBuffer.currentBuffer().slice(0, mesh.vertexBuffer().remaining()),
-                false,
-                true
-        )) {
+        try (GpuBufferSlice.MappedView mapped = vertexBuffer.currentBuffer()
+                .slice(0, mesh.vertexBuffer().remaining()).map(false, true)) {
             MemoryUtil.memCopy(mesh.vertexBuffer(), mapped.data());
         }
 
         return vertexBuffer.currentBuffer();
     }
 
-    private static void draw(
+    private void draw(
             Minecraft client,
             RenderPipeline pipeline,
             MeshData mesh,
             MeshData.DrawState drawState,
-            GpuBuffer vertices,
-            VertexFormat format
+            GpuBuffer vertices
     ) {
-        GpuBuffer indices;
-        VertexFormat.IndexType indexType;
-
-        if (pipeline.getVertexFormatMode() == VertexFormat.Mode.QUADS) {
-            mesh.sortQuads(ALLOCATOR, RenderSystem.getProjectionType().vertexSorting());
-            indices = pipeline.getVertexFormat().uploadImmediateIndexBuffer(mesh.indexBuffer());
-            indexType = drawState.indexType();
-        } else {
-            RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(pipeline.getVertexFormatMode());
-            indices = seq.getBuffer(drawState.indexCount());
-            indexType = seq.type();
+        mesh.sortQuads(ALLOCATOR, RenderSystem.getProjectionType().vertexSorting());
+        int indexBytes = mesh.indexBuffer().remaining();
+        if (indexBuffer == null || indexBuffer.size() < indexBytes) {
+            if (indexBuffer != null) indexBuffer.close();
+            indexBuffer = new MappableRingBuffer(
+                    () -> WaypointMod.MOD_ID + " waypoint indices",
+                    GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_MAP_WRITE,
+                    indexBytes);
+        }
+        try (GpuBufferSlice.MappedView mapped = indexBuffer.currentBuffer()
+                .slice(0, indexBytes).map(false, true)) {
+            MemoryUtil.memCopy(mesh.indexBuffer(), mapped.data());
         }
 
         GpuBufferSlice transforms = RenderSystem.getDynamicUniforms()
-                .writeTransform(RenderSystem.getModelViewMatrix(), COLOR_MODULATOR, new Vector3f(), IDENTITY_TEX);
+                .writeTransform(RenderSystem.getModelViewMatrixCopy(), COLOR_MODULATOR, new Vector3f(), IDENTITY_TEX);
 
         try (RenderPass pass = RenderSystem.getDevice()
                 .createCommandEncoder()
                 .createRenderPass(
                         () -> WaypointMod.MOD_ID + " waypoint render",
-                        client.getMainRenderTarget().getColorTextureView(),
-                        OptionalInt.empty(),
-                        client.getMainRenderTarget().getDepthTextureView(),
+                        client.gameRenderer.mainRenderTarget().getColorTextureView(),
+                        Optional.empty(),
+                        client.gameRenderer.mainRenderTarget().getDepthTextureView(),
                         OptionalDouble.empty()
                 )) {
 
@@ -288,9 +199,9 @@ public final class WaypointRenderPipeline implements AutoCloseable {
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform("DynamicTransforms", transforms);
 
-            pass.setVertexBuffer(0, vertices);
-            pass.setIndexBuffer(indices, indexType);
-            pass.drawIndexed(0, 0, drawState.indexCount(), 1);
+            pass.setVertexBuffer(0, vertices.slice());
+            pass.setIndexBuffer(indexBuffer.currentBuffer(), drawState.indexType());
+            pass.drawIndexed(drawState.indexCount(), 1, 0, 0, 0);
         }
 
         mesh.close();
@@ -299,6 +210,10 @@ public final class WaypointRenderPipeline implements AutoCloseable {
     @Override
     public void close() {
         ALLOCATOR.close();
+        if (indexBuffer != null) {
+            indexBuffer.close();
+            indexBuffer = null;
+        }
         if (vertexBuffer != null) {
             vertexBuffer.close();
             vertexBuffer = null;

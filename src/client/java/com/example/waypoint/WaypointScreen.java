@@ -145,7 +145,7 @@ public class WaypointScreen extends Screen {
         addRenderableWidget(addBtn);
 
         settingsBtn = Button.builder(Component.translatable("screen.waypointmod.settings"), b -> {
-                    if (this.minecraft != null) this.minecraft.setScreen(new WaypointSettingsScreen(this));
+                    if (this.minecraft != null) this.minecraft.gui.setScreen(new WaypointSettingsScreen(this));
                 })
                 .bounds(listLeft + 84, btnY, 100, 20)
                 .build();
@@ -318,7 +318,7 @@ public class WaypointScreen extends Screen {
     private void editRowSlot(int slot) {
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null || this.minecraft == null) return;
-        this.minecraft.setScreen(new WaypointEditScreen(this, w.name, cloneWp(w)));
+        this.minecraft.gui.setScreen(new WaypointEditScreen(this, w.name, cloneWp(w)));
     }
 
     private void deleteSlot(int slot) {
@@ -354,7 +354,7 @@ public class WaypointScreen extends Screen {
         name = name.replaceAll("\\s+", "_");
 
         String msg = "WP|" + name + "|" + w.x + "|" + w.y + "|" + w.z;
-        mc.setScreen(new ChatScreen(msg, false));
+        mc.gui.setScreen(new ChatScreen(msg, false));
     }
 
     private void addHere() {
@@ -376,7 +376,7 @@ public class WaypointScreen extends Screen {
         draft.hidden = false;
         draft.favorite = false;
 
-        if (this.minecraft != null) this.minecraft.setScreen(new WaypointEditScreen(this, null, draft));
+        if (this.minecraft != null) this.minecraft.gui.setScreen(new WaypointEditScreen(this, null, draft));
     }
 
     private boolean handleScroll(double mouseX, double mouseY, double amount) {
@@ -467,7 +467,7 @@ public class WaypointScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (this.minecraft != null) this.minecraft.setScreen(null);
+        if (this.minecraft != null) this.minecraft.gui.setScreen(null);
     }
 
     @Override

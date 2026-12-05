@@ -229,7 +229,7 @@ public class WaypointSettingsScreen extends Screen {
     @Override
     public void onClose() {
         Minecraft mc = this.minecraft;
-        if (mc != null) mc.setScreen(parent);
+        if (mc != null) mc.gui.setScreen(parent);
     }
 
     @Override

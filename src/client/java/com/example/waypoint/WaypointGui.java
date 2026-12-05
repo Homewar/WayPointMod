@@ -35,7 +35,7 @@ public final class WaypointGui {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openGui.consumeClick()) {
-                Minecraft.getInstance().setScreen(new WaypointScreen());
+                Minecraft.getInstance().gui.setScreen(new WaypointScreen());
             }
 
             while (quickCreate.consumeClick()) {
@@ -71,6 +71,6 @@ public final class WaypointGui {
         draft.favorite = false;
 
         // Открываем редактор как "создание" (originalNameOrNull = null)
-        mc.setScreen(new WaypointEditScreen(mc.screen, null, draft));
+        mc.gui.setScreen(new WaypointEditScreen(mc.gui.screen(), null, draft));
     }
 }
