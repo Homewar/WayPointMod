@@ -71,5 +71,22 @@
   "screen.waypointmod.title": "Метки",
   "screen.waypointmod.toggle": "Переключить",
   "screen.waypointmod.unnamed": "(без имени)",
-  "screen.waypointmod.xyz": "X / Y / Z"
+  "screen.waypointmod.xyz": "X / Y / Z",
+  "screen.waypointmod.action.share": "Поделиться в чате",
+  "screen.waypointmod.action.delete": "Удалить точку",
+  "screen.waypointmod.action.show": "Показать точку",
+  "screen.waypointmod.action.hide": "Скрыть точку",
+  "screen.waypointmod.action.favorite": "В избранное",
+  "screen.waypointmod.action.unfavorite": "Убрать из избранного",
+  "screen.waypointmod.action.priority": "Показывать на локаторе только эту точку",
+  "screen.waypointmod.action.clear_priority": "Показывать все точки на локаторе",
+  "screen.waypointmod.create_title": "Новая точка",
+  "screen.waypointmod.invalid_coordinates": "Введите целые числа для X, Y и Z.",
+  "screen.waypointmod.coordinates": "Координаты",
+  "screen.waypointmod.current_position": "Моя позиция",
+  "screen.waypointmod.color_panel": "Цвет",
+  "screen.waypointmod.hex": "HEX",
+  "screen.waypointmod.presets": "Палитра",
+  "screen.waypointmod.preview": "Предпросмотр",
+  "screen.waypointmod.invalid_hex": "Введите шесть цифр HEX."
 }

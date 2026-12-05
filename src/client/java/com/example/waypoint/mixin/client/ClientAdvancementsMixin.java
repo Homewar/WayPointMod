@@ -11,9 +11,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ClientAdvancements.class)
 public class ClientAdvancementsMixin {
 
-    @Inject(method = "update", at = @At("TAIL"))
+    @Inject(method = "update(Lnet/minecraft/network/protocol/game/ClientboundUpdateAdvancementsPacket;)V", at = @At("TAIL"))
     private void waypointmod$onUpdateAdvancements(ClientboundUpdateAdvancementsPacket packet, CallbackInfo ci) {
-        // packet.getProgress(): Map<Identifier, AdvancementProgress> в 1.21.11 :contentReference[oaicite:1]{index=1}
-        WaypointAutoPoints.onAdvancementProgressUpdate(packet.getProgress());
+        WaypointAutoPoints.onAdvancementProgressUpdate(packet.progress());
     }
 }

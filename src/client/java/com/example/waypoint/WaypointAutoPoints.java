@@ -8,7 +8,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -117,10 +116,11 @@ public final class WaypointAutoPoints {
 
             // 2) World spawn marker (shared spawn) — once per session
             if (!didSpawnPoint) {
-                didSpawnPoint = true;
-                BlockPos sp = tryGetSpawnPos(mc);
-                if (sp != null) {
-                    createOnce(mc, "WorldSpawn", COLOR_SPAWN, sp.getX(), sp.getY(), sp.getZ());
+                var spawn = mc.level.getRespawnData();
+                if (mc.level.dimension().equals(spawn.dimension())) {
+                    didSpawnPoint = true;
+                    BlockPos pos = spawn.pos();
+                    createOnce(mc, "WorldSpawn", COLOR_SPAWN, pos.getX(), pos.getY(), pos.getZ());
                 }
             }
 
@@ -216,60 +216,5 @@ public final class WaypointAutoPoints {
         if (s.isEmpty())
             s = "unknown";
         return s;
-    }
-
-    private static BlockPos tryGetSpawnPos(Minecraft mc) {
-        if (mc == null || mc.level == null)
-            return null;
-
-        Object level = mc.level;
-
-        // 1) Пробуем методы уровня (ClientLevel/Level)
-        BlockPos p = (BlockPos) invokeNoArgs(level, BlockPos.class,
-                "getSharedSpawnPos",
-                "getSharedSpawnPosition",
-                "getSpawnPos",
-                "getSpawnPosition");
-        if (p != null)
-            return p;
-
-        // 2) Пробуем LevelData / world data
-        Object levelData = invokeNoArgs(level, Object.class,
-                "getLevelData",
-                "getLevelDataUnsafe",
-                "getWorldData");
-
-        if (levelData != null) {
-            p = (BlockPos) invokeNoArgs(levelData, BlockPos.class,
-                    "getSharedSpawnPos",
-                    "getSharedSpawnPosition",
-                    "getSpawnPos",
-                    "getSpawnPosition");
-            if (p != null)
-                return p;
-
-            // 3) Пробуем координаты спавна по отдельности
-            Integer x = (Integer) invokeNoArgs(levelData, Integer.class, "getXSpawn", "getSpawnX");
-            Integer y = (Integer) invokeNoArgs(levelData, Integer.class, "getYSpawn", "getSpawnY");
-            Integer z = (Integer) invokeNoArgs(levelData, Integer.class, "getZSpawn", "getSpawnZ");
-
-            if (x != null && y != null && z != null)
-                return new BlockPos(x, y, z);
-        }
-
-        return null;
-    }
-
-    private static Object invokeNoArgs(Object target, Class<?> expected, String... names) {
-        for (String n : names) {
-            try {
-                Method m = target.getClass().getMethod(n);
-                Object r = m.invoke(target);
-                if (r != null && expected.isInstance(r))
-                    return r;
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
     }
 }

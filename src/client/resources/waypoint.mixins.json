@@ -4,7 +4,7 @@
   "package": "com.example.waypoint.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "client.ClientboundUpdateAdvancementsPacketMixin"
+    "client.ClientAdvancementsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

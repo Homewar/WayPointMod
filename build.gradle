@@ -22,7 +22,7 @@ loom {
 	splitEnvironmentSourceSets()
 
 	mods {
-		"template-mod" {
+		"waypointmod" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
@@ -41,11 +41,23 @@ dependencies {
 	
 }
 
+fabricApi.configureTests {
+	createSourceSet = true
+	modId = "waypointmod-gametest"
+	enableGameTests = false
+	enableClientGameTests = true
+	eula = false
+	clearRunDirectory = false
+}
+
 processResources {
 	inputs.property "version", project.version
+	inputs.property "minecraft_version", project.minecraft_version
+	inputs.property "loader_version", project.loader_version
+	inputs.property "fabric_api_version", project.fabric_api_version
 
 	filesMatching("fabric.mod.json") {
-		expand "version": inputs.properties.version
+		expand inputs.properties
 	}
 }
 

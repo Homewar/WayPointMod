@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.Random;
 
@@ -20,16 +19,16 @@ public final class WaypointGui {
         // Открыть список меток (M)
         openGui = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.open_gui",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_M,
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_M,
                 WaypointHud.CATEGORY
         ));
 
         // Быстрое создание метки (B)
         quickCreate = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.quick_create",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_B,
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_B,
                 WaypointHud.CATEGORY
         ));
 

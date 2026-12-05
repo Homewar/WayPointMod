@@ -19,7 +19,8 @@ import java.util.Set;
 
 public final class WaypointLocatorHud {
     private static final int WIDTH = 182;
-    private static final int TOP = 16;
+    private static final int SCALE_Y = 15;
+    private static final int MARKER_Y = 22;
     private static final float HALF_VIEW = 90.0f;
     private static final Map<String, Float> POSITIONS = new HashMap<>();
     private static long lastFrame;
@@ -75,7 +76,7 @@ public final class WaypointLocatorHud {
         String worldKey = WaypointStorage.currentWorldId(mc) + "|" + WaypointStorage.currentDimId(mc);
         List<Marker> markers = new ArrayList<>();
         Set<String> active = new HashSet<>();
-        for (var waypoint : WaypointStorage.listForCurrent(mc)) {
+        for (var waypoint : WaypointStorage.listForLocator(mc)) {
             double dx = waypoint.x + 0.5 - mc.player.getX();
             double dy = waypoint.y - mc.player.getY();
             double dz = waypoint.z + 0.5 - mc.player.getZ();
@@ -129,58 +130,82 @@ public final class WaypointLocatorHud {
             if (edge) {
                 // Small edge chevrons retain direction for destinations behind the player.
                 int sign = marker.angle < 0 ? -1 : 1;
-                graphics.fill(x, TOP, x + 1, TOP + 1, color);
-                graphics.fill(x - sign, TOP - 1, x - sign + 1, TOP, color);
-                graphics.fill(x - sign, TOP + 1, x - sign + 1, TOP + 2, color);
+                graphics.fill(x, MARKER_Y, x + 1, MARKER_Y + 1, color);
+                graphics.fill(x - sign, MARKER_Y - 1, x - sign + 1, MARKER_Y, color);
+                graphics.fill(x - sign, MARKER_Y + 1, x - sign + 1, MARKER_Y + 2, color);
             } else {
-                diamond(graphics, x + 1, TOP + 1, 3, 0x70000000);
-                diamond(graphics, x, TOP, 2, color);
-                if (group == focus) graphics.fill(x, TOP, x + 1, TOP + 1, 0xFFF0EDE5);
+                diamond(graphics, x + 1, MARKER_Y + 1, 3, 0x70000000);
+                diamond(graphics, x, MARKER_Y, 2, color);
+                if (group == focus) graphics.fill(x, MARKER_Y, x + 1, MARKER_Y + 1, 0xFFF0EDE5);
                 // Height only matters when the destination is on another level.
                 if (group == focus && Math.abs(marker.height) >= 4) {
-                    int y = TOP + (marker.height > 0 ? -5 : 5);
+                    int y = MARKER_Y + (marker.height > 0 ? -4 : 4);
                     graphics.fill(x, y, x + 1, y + 1, 0xBBD8D5CC);
                 }
-                if (group.members.size() > 1) graphics.fill(x + 4, TOP, x + 5, TOP + 1, color);
+                if (group.members.size() > 1) graphics.fill(x + 4, MARKER_Y, x + 5, MARKER_Y + 1, color);
             }
         }
         if (focus != null) drawLabel(graphics, mc, focus, center, width);
     }
 
     private static void drawScale(GuiGraphicsExtractor g, Minecraft mc, int left, int center, int width, float yaw) {
-        if (WaypointStorage.isLocatorUseFlatBar()) {
-            for (int x = left; x <= left + width; x++) {
-                float fade = 1 - Math.abs(x - center) / (width / 2f);
-                g.fill(x, TOP, x + 1, TOP + 1, ((int) (fade * 60) << 24) | 0xDDD9CF);
-            }
-        } else {
-            for (int degrees = -180; degrees < 180; degrees += 15) {
-                float angle = Mth.wrapDegrees(degrees - yaw);
-                if (Math.abs(angle) >= HALF_VIEW) continue;
-                int x = Math.round(center + angle / HALF_VIEW * (width / 2f - 3));
-                float fade = Math.min(1, (HALF_VIEW - Math.abs(angle)) / 20);
-                if (WaypointStorage.isLocatorShowTicks()) {
-                    int alpha = (int) (fade * (degrees % 90 == 0 ? 130 : 65));
-                    g.fill(x, TOP - 1, x + 1, TOP + 1, (alpha << 24) | 0xDDD9CF);
-                }
-                if (WaypointStorage.isLocatorShowDirections() && degrees % 90 == 0) {
-                    String label = switch (degrees) {
-                        case -180 -> "N";
-                        case -90 -> "E";
-                        case 0 -> "S";
-                        default -> "W";
-                    };
-                    g.text(mc.font, label, x - mc.font.width(label) / 2, TOP - 12,
-                            ((int) (fade * 190) << 24) | 0xDDD9CF, true);
-                }
+        boolean flat = WaypointStorage.isLocatorUseFlatBar();
+        boolean ticks = WaypointStorage.isLocatorShowTicks() && !flat;
+        boolean directions = WaypointStorage.isLocatorShowDirections();
+        boolean markers = WaypointStorage.isLocatorShowMarkers();
+        if (!flat && !ticks && !directions && !markers) return;
+
+        int right = left + width;
+        int bottom = markers ? MARKER_Y + 5 : SCALE_Y + 3;
+        for (int x = left; x < right; x++) {
+            float fade = Math.min(1, Math.min(x - left, right - 1 - x) / 14f);
+            g.fill(x, 1, x + 1, bottom, (int) (fade * 154) << 24);
+            if (flat || ticks) {
+                g.fill(x, SCALE_Y, x + 1, SCALE_Y + 1, ((int) (fade * 108) << 24) | 0xDEDEDE);
             }
         }
-        // One fixed pixel gives a quiet reference for the direction of view.
-        g.fill(center, TOP + 5, center + 1, TOP + 6, 0x90E8E4DA);
+
+        for (int degrees = -180; degrees < 180; degrees += 15) {
+            float angle = Mth.wrapDegrees(degrees - yaw);
+            if (Math.abs(angle) >= HALF_VIEW) continue;
+            int x = Math.round(center + angle / HALF_VIEW * (width / 2f - 3));
+            float fade = Math.min(1, (HALF_VIEW - Math.abs(angle)) / 20);
+            boolean cardinal = degrees % 90 == 0;
+            boolean major = degrees % 30 == 0;
+            if (ticks) {
+                int height = cardinal || major ? 5 : 3;
+                int alpha = (int) (fade * (cardinal ? 255 : major ? 220 : 160));
+                g.fill(x, SCALE_Y - height, x + (cardinal ? 2 : 1), SCALE_Y,
+                        (alpha << 24) | 0xEEEEEE);
+            }
+            if (directions && cardinal) {
+                String label = switch (degrees) {
+                    case -180 -> "N";
+                    case -90 -> "E";
+                    case 0 -> "S";
+                    default -> "W";
+                };
+                g.text(mc.font, label, x - mc.font.width(label) / 2, 1,
+                        ((int) (fade * 233) << 24) | 0xFFFFFF, true);
+            }
+        }
+        if (flat || ticks) {
+            g.fill(center - 1, SCALE_Y + 1, center + 2, SCALE_Y + 3, 0xFFE4E4E4);
+        }
     }
 
     private static void drawLabel(GuiGraphicsExtractor g, Minecraft mc, Group group, int center, int width) {
         boolean expanded = mc.options.keyShift.isDown();
+        Marker lead = group.lead;
+        if (!expanded && !lead.waypoint.hidden && lead.distance < WaypointRenderPipeline.MARKER_RANGE) {
+            String distance = Component.translatable("hud.waypointmod.distance_brackets",
+                    Math.round(lead.distance)).getString().strip();
+            int x = center + 13;
+            if (mc.font.width(distance) < width / 2 - 16) {
+                g.text(mc.font, distance, x, MARKER_Y - 4, 0xFFE8E8E8, true);
+                return;
+            }
+        }
         int count = expanded ? Math.min(4, group.members.size()) : 1;
         for (int i = 0; i < count; i++) {
             Marker marker = group.members.get(i);
@@ -193,8 +218,8 @@ public final class WaypointLocatorHud {
             if (mc.font.width(name) > available) name = mc.font.plainSubstrByWidth(name,
                     Math.max(0, available - mc.font.width("…"))) + "…";
             String text = name + suffix;
-            g.text(mc.font, text, center - mc.font.width(text) / 2, TOP + 11 + i * 11,
-                    0xDDE8E4DA, true);
+            g.text(mc.font, text, center - mc.font.width(text) / 2, MARKER_Y + 11 + i * 11,
+                    0xEEE8E8E8, true);
         }
     }
 

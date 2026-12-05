@@ -3,14 +3,10 @@ package com.example.waypoint;
 import com.google.gson.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -135,6 +131,7 @@ public final class WaypointStorage {
 
         public boolean hidden;
         public boolean favorite;
+        public boolean priority;
 
         public Waypoint(String name, String world, String dimension, int x, int y, int z, int color) {
             this.name = name;
@@ -166,27 +163,9 @@ public final class WaypointStorage {
     }
 
     public static void addHere(Minecraft mc, String name, Integer maybeColor) {
-        ensureAssigned(mc);
-        if (mc.player == null || mc.level == null)
-            return;
-
-        String world = currentWorldId(mc);
-        String dim = currentDimId(mc);
-
-        int x = (int) Math.floor(mc.player.getX());
-        int y = (int) Math.floor(mc.player.getY());
-        int z = (int) Math.floor(mc.player.getZ());
-
-        int color = (maybeColor != null) ? maybeColor : stableColor(name);
-
-        all.removeIf(w -> world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
-
-        Waypoint w = new Waypoint(name, world, dim, x, y, z, color);
-        w.kind = "normal";
-        w.createdAt = System.currentTimeMillis();
-        all.add(w);
-
-        save();
+        if (mc.player == null || mc.level == null) return;
+        var pos = mc.player.blockPosition();
+        set(mc, name, pos.getX(), pos.getY(), pos.getZ(), maybeColor);
     }
 
     public static void set(Minecraft mc, String name, int x, int y, int z, Integer maybeColor) {
@@ -199,9 +178,12 @@ public final class WaypointStorage {
 
         int color = (maybeColor != null) ? maybeColor : stableColor(name);
 
-        all.removeIf(w -> world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
+        boolean priority = all.stream().anyMatch(w -> w.priority && matchesWorld(world, w.world)
+                && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
+        all.removeIf(w -> matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
 
         Waypoint w = new Waypoint(name, world, dim, x, y, z, color);
+        w.priority = priority;
         w.kind = "normal";
         w.createdAt = System.currentTimeMillis();
         all.add(w);
@@ -218,7 +200,7 @@ public final class WaypointStorage {
         String dim = currentDimId(mc);
 
         boolean ok = all
-                .removeIf(w -> world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
+                .removeIf(w -> matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name));
         if (ok)
             save();
         return ok;
@@ -232,7 +214,7 @@ public final class WaypointStorage {
         String world = currentWorldId(mc);
         String dim = currentDimId(mc);
 
-        all.removeIf(w -> world.equals(w.world) && dim.equals(w.dimension));
+        all.removeIf(w -> matchesWorld(world, w.world) && dim.equals(w.dimension));
         save();
     }
 
@@ -264,7 +246,7 @@ public final class WaypointStorage {
     private static void normalizeDeaths(String world, String dim) {
         var deaths = new ArrayList<Waypoint>();
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension) && "death".equals(w.kind)) {
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension) && "death".equals(w.kind)) {
                 deaths.add(w);
             }
         }
@@ -293,11 +275,8 @@ public final class WaypointStorage {
         if (server != null) {
             Path root = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
 
-            long seed = readWorldSeed(root);
-            if (seed != -1L) {
-                return "sp:" + root + "#seed=" + seed;
-            }
-            return "sp:" + root;
+            long seed = server.getWorldGenSettings().options().seed();
+            return "sp:" + root + "#seed=" + seed;
         }
 
         ServerData data = mc.getCurrentServer();
@@ -308,31 +287,15 @@ public final class WaypointStorage {
         return "unknown";
     }
 
-    private static long readWorldSeed(Path worldRoot) {
-        Path levelDat = worldRoot.resolve("level.dat");
-        if (!Files.exists(levelDat))
-            return -1L;
-
-        try (InputStream in = Files.newInputStream(levelDat)) {
-            // Очень большой лимит, чтобы точно не упереться в ограничения
-            CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
-            if (root == null)
-                return -1L;
-
-            // root.getCompound(...) -> Optional<CompoundTag>
-            CompoundTag data = root.getCompound("Data").orElse(null);
-            if (data == null)
-                return -1L;
-
-            CompoundTag wgs = data.getCompound("WorldGenSettings").orElse(null);
-            if (wgs == null)
-                return -1L;
-
-            // wgs.getLong("seed") -> Optional<Long>
-            return wgs.getLong("seed").orElse(-1L);
-        } catch (Exception e) {
-            return -1L;
+    private static boolean matchesWorld(String currentWorld, String savedWorld) {
+        if (currentWorld.equals(savedWorld)) {
+            return true;
         }
+
+        // Older versions could fall back to the path when world generation data was unavailable.
+        int seedSuffix = currentWorld.lastIndexOf("#seed=");
+        return currentWorld.startsWith("sp:") && seedSuffix >= 0
+                && currentWorld.substring(0, seedSuffix).equals(savedWorld);
     }
 
     public static void load() {
@@ -386,6 +349,7 @@ public final class WaypointStorage {
                     w.createdAt = createdAt;
                     w.hidden = hidden;
                     w.favorite = favorite;
+                    w.priority = o.has("priority") && o.get("priority").getAsBoolean();
                     all.add(w);
                 }
             }
@@ -426,6 +390,7 @@ public final class WaypointStorage {
                 o.addProperty("createdAt", w.createdAt == 0 ? System.currentTimeMillis() : w.createdAt);
                 o.addProperty("hidden", w.hidden);
                 o.addProperty("favorite", w.favorite);
+                o.addProperty("priority", w.priority);
                 arr.add(o);
             }
             root.add("waypoints", arr);
@@ -449,7 +414,7 @@ public final class WaypointStorage {
         String world = currentWorldId(mc);
         String dim = currentDimId(mc);
 
-        all.removeIf(w -> world.equals(w.world) && dim.equals(w.dimension) && "death".equals(w.kind));
+        all.removeIf(w -> matchesWorld(world, w.world) && dim.equals(w.dimension) && "death".equals(w.kind));
         save();
     }
 
@@ -501,10 +466,37 @@ public final class WaypointStorage {
 
         ArrayList<Waypoint> out = new ArrayList<>();
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension))
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension))
                 out.add(w);
         }
         return out;
+    }
+
+    public static List<Waypoint> listForLocator(Minecraft mc) {
+        List<Waypoint> waypoints = listForCurrentAll(mc);
+        for (var waypoint : waypoints) {
+            if (waypoint.priority) return List.of(waypoint);
+        }
+        return waypoints.stream().filter(w -> !w.hidden).toList();
+    }
+
+    public static void setPriority(Minecraft mc, String name, boolean priority) {
+        List<Waypoint> waypoints = listForCurrentAll(mc);
+        Waypoint target = waypoints.stream()
+                .filter(waypoint -> waypoint.name.equalsIgnoreCase(name))
+                .findFirst().orElse(null);
+        if (target == null) return;
+
+        boolean changed = false;
+        for (var waypoint : waypoints) {
+            if (!priority && waypoint != target) continue;
+            boolean selected = priority && waypoint == target;
+            if (waypoint.priority != selected) {
+                waypoint.priority = selected;
+                changed = true;
+            }
+        }
+        if (changed) save();
     }
 
     public static List<Waypoint> listForCurrent(Minecraft mc) {
@@ -529,7 +521,7 @@ public final class WaypointStorage {
 
         boolean changed = false;
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
                 if (w.hidden != hidden) {
                     w.hidden = hidden;
                     changed = true;
@@ -549,7 +541,7 @@ public final class WaypointStorage {
         String dim = currentDimId(mc);
 
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
                 w.hidden = !w.hidden;
                 save();
                 return;
@@ -567,7 +559,7 @@ public final class WaypointStorage {
 
         boolean changed = false;
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
                 if (w.favorite != favorite) {
                     w.favorite = favorite;
                     changed = true;
@@ -587,7 +579,7 @@ public final class WaypointStorage {
         String dim = currentDimId(mc);
 
         for (var w : all) {
-            if (world.equals(w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
+            if (matchesWorld(world, w.world) && dim.equals(w.dimension) && w.name.equalsIgnoreCase(name)) {
                 w.favorite = !w.favorite;
                 save();
                 return;

@@ -12,7 +12,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,14 +32,14 @@ public final class WaypointHud {
     public static void register() {
         nextPage = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.hud_next",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_PAGE_DOWN,
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_PAGEDOWN,
                 CATEGORY));
 
         prevPage = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.hud_prev",
-                InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_PAGE_UP,
+                InputConstants.Type.KEYBOARD,
+                InputConstants.KEY_PAGEUP,
                 CATEGORY));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {

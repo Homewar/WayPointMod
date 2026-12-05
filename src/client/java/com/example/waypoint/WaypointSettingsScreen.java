@@ -35,7 +35,7 @@ public class WaypointSettingsScreen extends Screen {
 
     // entries
     private final List<Entry> entries = new ArrayList<>();
-    private final List<Button> rowButtons = new ArrayList<>();
+    private final List<WaypointButton> rowButtons = new ArrayList<>();
 
     // snapshot for Cancel
     private boolean snapEnabled;
@@ -83,15 +83,10 @@ public class WaypointSettingsScreen extends Screen {
         // bottom buttons like Game Rules: Done / Cancel
         int btnW = 150;
         int btnY = this.height - 28;
-        doneBtn = Button.builder(Component.translatable("screen.waypointmod.done"), b -> onDone())
-                .bounds(cx - btnW - 5, btnY, btnW, 20)
-                .build();
-        cancelBtn = Button.builder(Component.translatable("screen.waypointmod.cancel"), b -> onCancel())
-                .bounds(cx + 5, btnY, btnW, 20)
-                .build();
-
-        addRenderableWidget(doneBtn);
-        addRenderableWidget(cancelBtn);
+        doneBtn = addRenderableWidget(new WaypointButton(cx - btnW - 5, btnY, btnW, 20,
+                "screen.waypointmod.done", b -> onDone()));
+        cancelBtn = addRenderableWidget(new WaypointButton(cx + 5, btnY, btnW, 20,
+                "screen.waypointmod.cancel", b -> onCancel()));
     }
 
     private void buildEntries() {
@@ -144,18 +139,19 @@ public class WaypointSettingsScreen extends Screen {
             Entry e = entries.get(i);
             if (!e.isToggle) continue;
 
-            Button btn = Button.builder(Component.literal(""), b -> {
-                        e.toggle.run();
-                        updateButtonLabel((Button) b, e);
-                    })
-                    .bounds(0, 0, TOGGLE_W, TOGGLE_H) // layout later
-                    .build();
+            WaypointButton btn = new WaypointButton(0, 0, TOGGLE_W, TOGGLE_H, Component.empty(), null, b -> {
+                e.toggle.run();
+                syncButtonLabels();
+            });
 
             rowButtons.add(btn);
             addRenderableWidget(btn);
         }
 
-        // initial label sync
+        syncButtonLabels();
+    }
+
+    private void syncButtonLabels() {
         int bi = 0;
         for (Entry e : entries) {
             if (!e.isToggle) continue;
@@ -163,8 +159,9 @@ public class WaypointSettingsScreen extends Screen {
         }
     }
 
-    private void updateButtonLabel(Button btn, Entry e) {
-        btn.setMessage(Component.translatable(e.getState.getAsBoolean() ? "screen.waypointmod.on" : "screen.waypointmod.off"));
+    private void updateButtonLabel(WaypointButton btn, Entry e) {
+        btn.selected = e.getState.getAsBoolean();
+        btn.setMessage(Component.translatable(btn.selected ? "screen.waypointmod.on" : "screen.waypointmod.off"));
     }
 
     private void layoutRowButtons() {
@@ -261,8 +258,10 @@ public class WaypointSettingsScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-        g.fill(0, 0, this.width, this.height, 0x88000000);
-        g.centeredText(this.font, this.title, this.width / 2, 12, 0xFFFFFFFF);
+        g.fill(0, 0, this.width, this.height, WaypointUi.SCRIM);
+        g.centeredText(this.font, this.title, this.width / 2, 12, WaypointUi.TEXT);
+        WaypointUi.frame(g, listLeft - 3, listTop - 3, LIST_W + 6, listBottom - listTop + 6,
+                WaypointUi.PANEL, WaypointUi.BORDER);
         g.enableScissor(listLeft, listTop, listRight, listBottom);
 
         for (int i = 0; i < entries.size(); i++) {
@@ -275,7 +274,8 @@ public class WaypointSettingsScreen extends Screen {
             int textY = rowY + (ROW_H - 8) / 2;
 
             if (e.isHeader) {
-                g.centeredText(this.font, Component.translatable(e.labelKey), this.width / 2, rowY + 6, 0xFFFFD34F);
+                g.text(font, Component.translatable(e.labelKey), textX, textY, WaypointUi.FOCUS, false);
+                g.fill(listLeft, rowY + ROW_H - 2, listRight, rowY + ROW_H - 1, 0x43FFFFFF);
             } else {
                 g.text(this.font, Component.translatable(e.labelKey), textX, textY, 0xFFFFFFFF, false);
             }
@@ -303,7 +303,7 @@ public class WaypointSettingsScreen extends Screen {
         int barY2 = listBottom;
 
         // track
-        g.fill(barX1, barY1, barX2, barY2, 0xFF202020);
+        g.fill(barX1, barY1, barX2, barY2, 0x21FFFFFF);
 
         // thumb size & pos
         float ratio = viewportH / (float) contentH;
@@ -311,7 +311,7 @@ public class WaypointSettingsScreen extends Screen {
         int maxThumbMove = viewportH - thumbH;
 
         int thumbY = barY1 + (maxScroll == 0 ? 0 : (int) (maxThumbMove * (scrollY / (float) maxScroll)));
-        g.fill(barX1, thumbY, barX2, thumbY + thumbH, 0xFFB0B0B0);
+        g.fill(barX1, thumbY, barX2, thumbY + thumbH, 0x80FFFFFF);
     }
 
     // --- small helpers & entry model ---

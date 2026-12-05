@@ -1,30 +1,29 @@
 package com.example.waypoint;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
 import java.util.Random;
 
 public class WaypointEditScreen extends Screen {
-    // layout (vanilla-ish, centered column)
-    private static final int LIST_W = 310;
-
-    // HSV picker base sizes
-    private static final int SV_W = 128;
-    private static final int SV_H = 72;
+    private static final int PANEL_WIDTH = 392;
+    private static final int PANEL_HEIGHT = 224;
     private static final int HUE_W = 10;
-
-    // minimal SV height when screen is short
-    private static final int SV_MIN_H = 48;
-
-    // performance vs quality
     private static final int DRAW_STEP = 2;
+    private static final Identifier PREVIEW_BACKGROUND =
+            Identifier.withDefaultNamespace("textures/gui/title/background/panorama_0.png");
+    private static final int[] PRESETS = {
+            0x9C20D8, 0xF137AC, 0xED405D, 0xFA7C12,
+            0xF5CE24, 0x69D62C, 0x22D1E4, 0x346EF4
+    };
 
     private final Screen parent;
     private final String originalNameOrNull;
@@ -32,13 +31,15 @@ public class WaypointEditScreen extends Screen {
 
     private EditBox name;
     private EditBox xField, yField, zField;
+    private EditBox hexField;
+    private final WaypointButton[] presetButtons = new WaypointButton[PRESETS.length];
 
-    private Button saveBtn;
-    private Button cancelBtn;
-    private Button randomBtn;
-    private Button resetBtn;
-
-    private boolean useAutoColor;
+    private WaypointButton saveButton;
+    private int panelX, panelY, panelWidth, panelHeight;
+    private int pickerSize;
+    private int colorCardX, cardY, colorCardWidth, cardHeight, previewX, previewWidth;
+    private int controlsX;
+    private boolean syncingHex;
 
     // HSV state
     private float hue; // 0..1
@@ -50,95 +51,153 @@ public class WaypointEditScreen extends Screen {
     private boolean draggingSV = false;
     private boolean draggingHue = false;
 
-    // current picker rect (computed in render; used for input)
-    private int curSvX, curSvY, curHueX, curHueY, curSvH;
+    private int pickerX, pickerY, hueX;
 
     public WaypointEditScreen(Screen parent, String originalNameOrNull, WaypointStorage.Waypoint draft) {
-        super(Component.translatable("screen.waypointmod.edit_title"));
+        super(Component.translatable(originalNameOrNull == null
+                ? "screen.waypointmod.create_title" : "screen.waypointmod.edit_title"));
         this.parent = parent;
         this.originalNameOrNull = originalNameOrNull;
         this.draft = draft;
 
-        this.selectedColor = (draft.color & 0xFFFFFF);
-        float[] hsv = rgbToHsv(this.selectedColor);
-        this.hue = hsv[0];
-        this.sat = hsv[1];
-        this.val = hsv[2];
-
-        this.useAutoColor = false;
+        selectColor(draft.color);
     }
 
     @Override
     protected void init() {
-        this.clearWidgets();
+        String previousName = name == null ? (draft.name == null ? "" : draft.name) : name.getValue();
+        String previousX = xField == null ? Integer.toString(draft.x) : xField.getValue();
+        String previousY = yField == null ? Integer.toString(draft.y) : yField.getValue();
+        String previousZ = zField == null ? Integer.toString(draft.z) : zField.getValue();
+        clearWidgets();
+        panelWidth = Math.min(PANEL_WIDTH, width - 12);
+        panelHeight = Math.min(PANEL_HEIGHT, height - 8);
+        panelX = (width - panelWidth) / 2;
+        panelY = (height - panelHeight) / 2;
+        int left = panelX + 12;
+        int inner = panelWidth - 24;
+        int positionWidth = Math.min(115, inner / 3);
+        int coordWidth = (inner - positionWidth - 18) / 3;
 
-        int cx = this.width / 2;
-        int left = cx - (LIST_W / 2);
+        name = input(left, panelY + 36, inner, "screen.waypointmod.name", previousName);
+        xField = input(left + 15, panelY + 65, coordWidth - 15, "X", previousX);
+        yField = input(left + coordWidth + 6 + 15, panelY + 65, coordWidth - 15, "Y", previousY);
+        zField = input(left + (coordWidth + 6) * 2 + 15, panelY + 65, coordWidth - 15, "Z", previousZ);
+        var positionButton = addRenderableWidget(new WaypointButton(left + inner - positionWidth, panelY + 65,
+                positionWidth, 17, "screen.waypointmod.current_position", b -> useCurrentPosition()));
+        positionButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(positionButton.getMessage()));
 
-        int y = 32;
+        int footer = panelY + panelHeight - 24;
+        int half = (inner - 6) / 2;
+        colorCardX = left;
+        cardY = panelY + 89;
+        colorCardWidth = inner * 61 / 100;
+        cardHeight = footer - cardY - 12;
+        previewX = left + colorCardWidth + 6;
+        previewWidth = inner - colorCardWidth - 6;
+        pickerX = left + 8;
+        pickerY = cardY + 22;
+        pickerSize = Math.max(2, Math.min(76, Math.min(cardHeight - 29, colorCardWidth - 106)));
+        hueX = pickerX + pickerSize + 6;
+        controlsX = hueX + HUE_W + 8;
+        int controlsWidth = left + colorCardWidth - 8 - controlsX;
+        draggingSV = false;
+        draggingHue = false;
 
-        // Name
-        name = new EditBox(this.font, left, y, LIST_W, 20, Component.empty());
-        name.setValue(draft.name == null ? "" : draft.name);
-        this.addRenderableWidget(name);
-        y += 28;
+        hexField = input(controlsX + 17, pickerY + 10, controlsWidth - 17, "screen.waypointmod.hex",
+                String.format("#%06X", selectedColor));
+        hexField.setMaxLength(7);
+        hexField.setResponder(this::readHex);
+        int swatchWidth = (controlsWidth - 3 * 3) / 4;
+        for (int i = 0; i < PRESETS.length; i++) {
+            int color = PRESETS[i];
+            var swatch = new WaypointButton(controlsX + (i % 4) * (swatchWidth + 3),
+                    pickerY + 39 + (i / 4) * 13, swatchWidth, 11,
+                    Component.empty(), "", b -> selectColor(color));
+            swatch.swatch = color;
+            swatch.describe(Component.literal(String.format("#%06X", color)));
+            presetButtons[i] = addRenderableWidget(swatch);
+        }
+        int actionY = pickerY + 64;
+        int actionWidth = (controlsWidth - 3) / 2;
+        addRenderableWidget(new WaypointButton(controlsX, actionY, actionWidth, 12,
+                "screen.waypointmod.color.random", b -> selectColor(new Random().nextInt(0x1000000))));
+        addRenderableWidget(new WaypointButton(controlsX + actionWidth + 3, actionY,
+                controlsWidth - actionWidth - 3, 12, "screen.waypointmod.color.reset", b -> selectColor(draft.color)));
 
-        // XYZ row
-        int w3 = (LIST_W - 8) / 3;
-        int gap = 6; // было 4
-        xField = new EditBox(this.font, left, y, w3, 20, Component.empty());
-        yField = new EditBox(this.font, left + w3 + gap, y, w3, 20, Component.empty());
-        zField = new EditBox(this.font, left + (w3 + gap) * 2, y, LIST_W - (w3 + gap) * 2, 20, Component.empty());
+        addRenderableWidget(new WaypointButton(left, footer, half, 17,
+                "screen.waypointmod.cancel", b -> onClose()));
+        saveButton = addRenderableWidget(new WaypointButton(left + half + 6, footer, inner - half - 6, 17,
+                "screen.waypointmod.save", b -> save()));
+        saveButton.selected = true;
+        xField.setResponder(value -> validateCoordinates());
+        yField.setResponder(value -> validateCoordinates());
+        zField.setResponder(value -> validateCoordinates());
+        validateCoordinates();
+        updateSwatches();
+        setInitialFocus(name);
+    }
 
-        xField.setValue(Integer.toString(draft.x));
-        yField.setValue(Integer.toString(draft.y));
-        zField.setValue(Integer.toString(draft.z));
+    private EditBox input(int x, int y, int width, String label, String value) {
+        EditBox field = new EditBox(font, x + 5, y + 4, width - 10, 13, Component.translatable(label));
+        field.setBordered(false);
+        field.setTextColor(WaypointUi.TEXT);
+        field.setValue(value);
+        return addRenderableWidget(field);
+    }
 
-        this.addRenderableWidget(xField);
-        this.addRenderableWidget(yField);
-        this.addRenderableWidget(zField);
-        y += 36;
+    private void validateCoordinates() {
+        saveButton.active = parseInt(xField.getValue()) != null && parseInt(yField.getValue()) != null
+                && parseInt(zField.getValue()) != null && isValidHex(hexField.getValue());
+    }
 
-        // Random / Reset row (above picker area)
-        randomBtn = Button.builder(Component.translatable("screen.waypointmod.color.random"), b -> {
-                    useAutoColor = false;
-                    selectedColor = new Random().nextInt(0x1000000) & 0xFFFFFF;
-                    float[] hsv = rgbToHsv(selectedColor);
-                    hue = hsv[0];
-                    sat = hsv[1];
-                    val = hsv[2];
-                })
-                .bounds(left, y, 100, 20)
-                .build();
-        this.addRenderableWidget(randomBtn);
+    private void useCurrentPosition() {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        var pos = player.blockPosition();
+        xField.setValue(Integer.toString(pos.getX()));
+        yField.setValue(Integer.toString(pos.getY()));
+        zField.setValue(Integer.toString(pos.getZ()));
+    }
 
-        resetBtn = Button.builder(Component.translatable("screen.waypointmod.color.reset"), b -> {
-                    useAutoColor = false;
-                    selectedColor = (draft.color & 0xFFFFFF);
-                    float[] hsv = rgbToHsv(selectedColor);
-                    hue = hsv[0];
-                    sat = hsv[1];
-                    val = hsv[2];
-                })
-                .bounds(left + 104, y, 100, 20)
-                .build();
-        this.addRenderableWidget(resetBtn);
+    private static boolean isValidHex(String value) {
+        return value.matches("#?[0-9a-fA-F]{6}");
+    }
 
-        // bottom buttons like vanilla
-        int btnY = this.height - 28;
-        int half = (LIST_W - 4) / 2;
+    private void readHex(String value) {
+        if (syncingHex) return;
+        if (isValidHex(value)) {
+            applyRgb(Integer.parseInt(value.startsWith("#") ? value.substring(1) : value, 16));
+            updateSwatches();
+        }
+        validateCoordinates();
+    }
 
-        saveBtn = Button.builder(Component.translatable("screen.waypointmod.save"), b -> save())
-                .bounds(left, btnY, half, 20)
-                .build();
-        this.addRenderableWidget(saveBtn);
+    private void selectColor(int rgb) {
+        applyRgb(rgb);
+        if (hexField != null) syncColorControls();
+    }
 
-        cancelBtn = Button.builder(Component.translatable("screen.waypointmod.cancel"), b -> onClose())
-                .bounds(left + half + 4, btnY, half, 20)
-                .build();
-        this.addRenderableWidget(cancelBtn);
+    private void applyRgb(int rgb) {
+        selectedColor = rgb & 0xFFFFFF;
+        float[] hsv = rgbToHsv(selectedColor);
+        hue = hsv[0];
+        sat = hsv[1];
+        val = hsv[2];
+    }
 
-        this.setInitialFocus(name);
+    private void syncColorControls() {
+        syncingHex = true;
+        hexField.setValue(String.format("#%06X", selectedColor));
+        syncingHex = false;
+        updateSwatches();
+        validateCoordinates();
+    }
+
+    private void updateSwatches() {
+        for (var swatch : presetButtons) {
+            swatch.selected = swatch.swatch == selectedColor;
+        }
     }
 
     private void save() {
@@ -156,11 +215,11 @@ public class WaypointEditScreen extends Screen {
             WaypointStorage.remove(mc, originalNameOrNull);
         }
 
-        Integer color = useAutoColor ? null : (selectedColor & 0xFFFFFF);
-        WaypointStorage.set(mc, newName, x, y, z, color);
+        WaypointStorage.set(mc, newName, x, y, z, selectedColor);
 
         WaypointStorage.setHidden(mc, newName, draft.hidden);
         WaypointStorage.setFavorite(mc, newName, draft.favorite);
+        if (draft.priority) WaypointStorage.setPriority(mc, newName, true);
 
         onClose();
     }
@@ -168,7 +227,7 @@ public class WaypointEditScreen extends Screen {
     private Integer parseInt(String s) {
         try {
             return Integer.parseInt(s.trim());
-        } catch (Exception e) {
+        } catch (NumberFormatException e) {
             return null;
         }
     }
@@ -180,74 +239,89 @@ public class WaypointEditScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-        // translucent overlay (as you want)
-        g.fill(0, 0, this.width, this.height, 0x88000000);
+        g.fill(0, 0, width, height, WaypointUi.SCRIM);
+        WaypointUi.frame(g, panelX, panelY, panelWidth, panelHeight, WaypointUi.PANEL, WaypointUi.BORDER);
+        int widthOfTitle = font.width(title);
+        WaypointUi.diamond(g, width / 2 - widthOfTitle / 2 - 11, panelY + 14, 4, WaypointUi.FOCUS);
+        g.centeredText(font, title, width / 2, panelY + 10, WaypointUi.TEXT);
+        g.fill(panelX + 9, panelY + 24, panelX + panelWidth - 9, panelY + 25, 0xAAB0B0B0);
 
-        // title centered
-        g.centeredText(this.font, this.title, this.width / 2, 10, 0xFFFFFFFF);
+        drawField(g, name, Component.translatable("screen.waypointmod.name"));
+        g.text(font, Component.translatable("screen.waypointmod.coordinates"), panelX + 12, panelY + 54,
+                WaypointUi.MUTED, false);
+        drawAxis(g, xField, "X");
+        drawAxis(g, yField, "Y");
+        drawAxis(g, zField, "Z");
 
-        int cx = this.width / 2;
-        int left = cx - (LIST_W / 2);
-
-        // labels
-        g.text(this.font, Component.translatable("screen.waypointmod.name"), left, 24, 0xFFAAAAAA, false);
-        g.text(this.font, Component.translatable("screen.waypointmod.xyz"), left, 52, 0xFFAAAAAA, false);
-        g.text(this.font, Component.translatable("screen.waypointmod.color"), left, 84, 0xFFAAAAAA, false);
-
-        // picker layout (must not overlap bottom buttons)
-        int svX = left;
-        int baseSvY = 96;
-
-        if (resetBtn != null) {
-            baseSvY = resetBtn.getY() + resetBtn.getHeight() + 10; // 10px отступ после кнопок
-        } else if (randomBtn != null) {
-            baseSvY = randomBtn.getY() + randomBtn.getHeight() + 10;
+        WaypointUi.frame(g, colorCardX, cardY, colorCardWidth, cardHeight, WaypointUi.CARD, WaypointUi.BORDER);
+        g.text(font, Component.translatable("screen.waypointmod.color_panel"),
+                colorCardX + 8, cardY + 8, WaypointUi.TEXT, false);
+        drawSVSquare(g, pickerX, pickerY);
+        drawHueBar(g, hueX, pickerY, pickerSize);
+        drawSVMarker(g, pickerX, pickerY);
+        drawHueMarker(g, hueX, pickerY, pickerSize);
+        WaypointUi.frame(g, controlsX, pickerY + 10, 14, 17, 0xFF000000 | selectedColor, WaypointUi.FOCUS);
+        drawField(g, hexField, Component.translatable("screen.waypointmod.hex"));
+        g.text(font, Component.translatable("screen.waypointmod.presets"),
+                controlsX, pickerY + 29, WaypointUi.MUTED, false);
+        drawPreview(g);
+        if (!saveButton.active) {
+            String key = isValidHex(hexField.getValue())
+                    ? "screen.waypointmod.invalid_coordinates" : "screen.waypointmod.invalid_hex";
+            g.text(font, Component.translatable(key), panelX + 12, saveButton.getY() - 10, 0xFFE8E8E8, false);
         }
-
-        int buttonsTop = this.height - 28; // save/cancel row top
-        int maxBottom = buttonsTop - 10;   // 10px gap над save/cancel
-
-        int availH = maxBottom - baseSvY;
-        int svH = Math.min(SV_H, availH);
-        svH = Mth.clamp(svH, SV_MIN_H, SV_H);
-
-        int svY = baseSvY;
-        if (availH < SV_MIN_H) {
-            svH = SV_MIN_H;
-            svY = Math.max(baseSvY, maxBottom - svH);
-        }
-
-        int hueX = svX + SV_W + 6;
-        int hueY = svY;
-
-        int previewX = hueX + HUE_W + 10;
-        int previewY = svY;
-
-        // store for input
-        curSvX = svX;
-        curSvY = svY;
-        curHueX = hueX;
-        curHueY = hueY;
-        curSvH = svH;
-
-        // draw picker
-        drawSVSquare(g, svX, svY, svH);
-        drawHueBar(g, hueX, hueY, svH);
-
-        drawSVMarker(g, svX, svY, svH);
-        drawHueMarker(g, hueX, hueY, svH);
-
-        int preview = useAutoColor ? (draft.color & 0xFFFFFF) : (selectedColor & 0xFFFFFF);
-        drawPreview(g, previewX, previewY, preview);
-
-        String hex = String.format("#%06X", preview & 0xFFFFFF);
-        g.text(this.font, Component.literal(hex), previewX, previewY + 22, 0xFFFFFFFF, false);
-
-        // widgets
         super.extractRenderState(g, mouseX, mouseY, partialTick);
     }
 
-    // ----------- input signatures (1.21.11) -----------
+    private void drawAxis(GuiGraphicsExtractor graphics, EditBox field, String axis) {
+        int x = field.getX() - 20;
+        int y = field.getY() - 4;
+        WaypointUi.field(graphics, x, y, field.getWidth() + 25, 17, field.isFocused());
+        graphics.fill(x + 2, y + 2, x + 15, y + 15, 0xFF303030);
+        graphics.centeredText(font, axis, x + 8, y + 5, WaypointUi.TEXT);
+    }
+
+    private void drawPreview(GuiGraphicsExtractor graphics) {
+        WaypointUi.frame(graphics, previewX, cardY, previewWidth, cardHeight, WaypointUi.CARD, WaypointUi.BORDER);
+        graphics.text(font, Component.translatable("screen.waypointmod.preview"),
+                previewX + 8, cardY + 8, WaypointUi.TEXT, false);
+        int x = previewX + 6;
+        int y = cardY + 21;
+        int w = previewWidth - 12;
+        int h = cardHeight - 27;
+        graphics.blit(RenderPipelines.GUI_TEXTURED, PREVIEW_BACKGROUND, x, y, 0f, 104f,
+                w, h, 256, 150, 256, 256);
+        graphics.fill(x, y, x + w, y + h, 0x45090909);
+
+        int center = x + w / 2;
+        int flagY = y + h / 2 - 4;
+        int cloth = 0xFF000000 | selectedColor;
+        String label = name.getValue().isBlank() ? title.getString() : name.getValue();
+        String visible = font.plainSubstrByWidth(label, w - 20);
+        int tag = font.width(visible) + 10;
+        WaypointUi.frame(graphics, center - tag / 2, flagY - 20, tag, 15, WaypointUi.PANEL, cloth);
+        graphics.centeredText(font, visible, center, flagY - 16, WaypointUi.TEXT);
+        graphics.fill(center - 12, flagY, center + 12, flagY + 3, 0xFFBE9251);
+        graphics.fill(center - 9, flagY + 3, center + 9, flagY + 23, cloth);
+        for (int dx = -9; dx < 9; dx++) {
+            int bottom = flagY + 24 + Math.abs(dx) / 3;
+            graphics.fill(center + dx, flagY + 23, center + dx + 1, bottom, cloth);
+            graphics.fill(center + dx, bottom - 1, center + dx + 1, bottom, 0xFFE7BE77);
+        }
+        graphics.fill(center - 9, flagY + 3, center - 8, flagY + 25, 0xFFE7BE77);
+        graphics.fill(center + 8, flagY + 3, center + 9, flagY + 25, 0xFFE7BE77);
+        WaypointUi.diamond(graphics, center, flagY + 13, 5, 0xFFFFE7C3);
+        WaypointUi.diamond(graphics, center, flagY + 13, 3, cloth);
+        WaypointUi.diamond(graphics, center, flagY + 13, 1, 0xFFFFE7C3);
+    }
+
+    private void drawField(GuiGraphicsExtractor graphics, EditBox field, Component label) {
+        int x = field.getX() - 5;
+        int y = field.getY() - 4;
+        int right = field.getX() + field.getWidth() + 5;
+        graphics.text(font, label, x, y - 10, WaypointUi.MUTED, false);
+        WaypointUi.field(graphics, x, y, right - x, 17, field.isFocused());
+    }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
@@ -255,16 +329,14 @@ public class WaypointEditScreen extends Screen {
         double mouseY = event.y();
         int button = event.button();
 
-        if (button == 0) {
-            if (inside(mouseX, mouseY, curSvX, curSvY, SV_W, curSvH)) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+            if (inside(mouseX, mouseY, pickerX, pickerY, pickerSize, pickerSize)) {
                 draggingSV = true;
-                useAutoColor = false;
                 updateSV(mouseX, mouseY);
                 return true;
             }
-            if (inside(mouseX, mouseY, curHueX, curHueY, HUE_W, curSvH)) {
+            if (inside(mouseX, mouseY, hueX, pickerY, HUE_W, pickerSize)) {
                 draggingHue = true;
-                useAutoColor = false;
                 updateHue(mouseX, mouseY);
                 return true;
             }
@@ -278,7 +350,7 @@ public class WaypointEditScreen extends Screen {
         double mouseY = event.y();
         int button = event.button();
 
-        if (button == 0) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
             if (draggingSV) {
                 updateSV(mouseX, mouseY);
                 return true;
@@ -293,33 +365,39 @@ public class WaypointEditScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && (draggingSV || draggingHue)) {
+            if (draggingSV) {
+                updateSV(event.x(), event.y());
+            } else {
+                updateHue(event.x(), event.y());
+            }
             draggingSV = false;
             draggingHue = false;
+            return true;
         }
         return super.mouseReleased(event);
     }
 
     // ----------- picker drawing -----------
 
-    private void drawSVSquare(GuiGraphicsExtractor g, int x, int y, int svH) {
-        for (int yy = 0; yy < svH; yy += DRAW_STEP) {
-            float v = 1f - (yy / (float) (svH - 1));
-            for (int xx = 0; xx < SV_W; xx += DRAW_STEP) {
-                float s = (xx / (float) (SV_W - 1));
+    private void drawSVSquare(GuiGraphicsExtractor g, int x, int y) {
+        for (int yy = 0; yy < pickerSize; yy += DRAW_STEP) {
+            float v = 1f - (yy / (float) (pickerSize - 1));
+            for (int xx = 0; xx < pickerSize; xx += DRAW_STEP) {
+                float s = (xx / (float) (pickerSize - 1));
                 int rgb = hsvToRgb(hue, s, v);
                 g.fill(x + xx, y + yy,
-                        x + Math.min(xx + DRAW_STEP, SV_W),
-                        y + Math.min(yy + DRAW_STEP, svH),
+                        x + Math.min(xx + DRAW_STEP, pickerSize),
+                        y + Math.min(yy + DRAW_STEP, pickerSize),
                         0xFF000000 | rgb);
             }
         }
 
         // border
-        g.fill(x - 1, y - 1, x + SV_W + 1, y, 0xFF000000);
-        g.fill(x - 1, y + svH, x + SV_W + 1, y + svH + 1, 0xFF000000);
-        g.fill(x - 1, y - 1, x, y + svH + 1, 0xFF000000);
-        g.fill(x + SV_W, y - 1, x + SV_W + 1, y + svH + 1, 0xFF000000);
+        g.fill(x - 1, y - 1, x + pickerSize + 1, y, 0xFF000000);
+        g.fill(x - 1, y + pickerSize, x + pickerSize + 1, y + pickerSize + 1, 0xFF000000);
+        g.fill(x - 1, y - 1, x, y + pickerSize + 1, 0xFF000000);
+        g.fill(x + pickerSize, y - 1, x + pickerSize + 1, y + pickerSize + 1, 0xFF000000);
     }
 
     private void drawHueBar(GuiGraphicsExtractor g, int x, int y, int svH) {
@@ -336,9 +414,9 @@ public class WaypointEditScreen extends Screen {
         g.fill(x + HUE_W, y - 1, x + HUE_W + 1, y + svH + 1, 0xFF000000);
     }
 
-    private void drawSVMarker(GuiGraphicsExtractor g, int svX, int svY, int svH) {
-        int mx = svX + Math.round(sat * (SV_W - 1));
-        int my = svY + Math.round((1f - val) * (svH - 1));
+    private void drawSVMarker(GuiGraphicsExtractor g, int svX, int svY) {
+        int mx = svX + Math.round(sat * (pickerSize - 1));
+        int my = svY + Math.round((1f - val) * (pickerSize - 1));
 
         int c = 0xFFFFFFFF;
         g.fill(mx - 4, my, mx + 5, my + 1, c);
@@ -364,33 +442,25 @@ public class WaypointEditScreen extends Screen {
         g.fill(hueX - 2, my + 2, hueX + HUE_W + 2, my + 3, o);
     }
 
-    private void drawPreview(GuiGraphicsExtractor g, int x, int y, int rgb) {
-        int argb = 0xFF000000 | (rgb & 0xFFFFFF);
-        g.fill(x, y, x + 18, y + 18, argb);
-
-        g.fill(x - 1, y - 1, x + 19, y, 0xFF000000);
-        g.fill(x - 1, y + 18, x + 19, y + 19, 0xFF000000);
-        g.fill(x - 1, y - 1, x, y + 19, 0xFF000000);
-        g.fill(x + 18, y - 1, x + 19, y + 19, 0xFF000000);
-    }
-
     // ----------- picker updates (use current rect) -----------
 
     private void updateSV(double mouseX, double mouseY) {
-        float sx = (float) (mouseX - curSvX);
-        float sy = (float) (mouseY - curSvY);
+        float sx = (float) (mouseX - pickerX);
+        float sy = (float) (mouseY - pickerY);
 
-        sat = Mth.clamp(sx / (SV_W - 1f), 0f, 1f);
-        val = Mth.clamp(1f - (sy / (curSvH - 1f)), 0f, 1f);
+        sat = Mth.clamp(sx / (pickerSize - 1f), 0f, 1f);
+        val = Mth.clamp(1f - (sy / (pickerSize - 1f)), 0f, 1f);
 
         selectedColor = hsvToRgb(hue, sat, val);
+        syncColorControls();
     }
 
     private void updateHue(double mouseX, double mouseY) {
-        float sy = (float) (mouseY - curHueY);
-        hue = Mth.clamp(1f - (sy / (curSvH - 1f)), 0f, 1f);
+        float sy = (float) (mouseY - pickerY);
+        hue = Mth.clamp(1f - (sy / (pickerSize - 1f)), 0f, 1f);
 
         selectedColor = hsvToRgb(hue, sat, val);
+        syncColorControls();
     }
 
     private static boolean inside(double mx, double my, int x, int y, int w, int h) {

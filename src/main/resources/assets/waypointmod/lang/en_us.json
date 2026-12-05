@@ -71,5 +71,22 @@
   "screen.waypointmod.title": "Waypoints",
   "screen.waypointmod.toggle": "Toggle",
   "screen.waypointmod.unnamed": "(unnamed)",
-  "screen.waypointmod.xyz": "X / Y / Z"
+  "screen.waypointmod.xyz": "X / Y / Z",
+  "screen.waypointmod.action.share": "Share in chat",
+  "screen.waypointmod.action.delete": "Delete waypoint",
+  "screen.waypointmod.action.show": "Show waypoint",
+  "screen.waypointmod.action.hide": "Hide waypoint",
+  "screen.waypointmod.action.favorite": "Add to favorites",
+  "screen.waypointmod.action.unfavorite": "Remove from favorites",
+  "screen.waypointmod.action.priority": "Focus locator on this waypoint",
+  "screen.waypointmod.action.clear_priority": "Show all waypoints on locator",
+  "screen.waypointmod.create_title": "New waypoint",
+  "screen.waypointmod.invalid_coordinates": "Enter whole numbers for X, Y and Z.",
+  "screen.waypointmod.coordinates": "Coordinates",
+  "screen.waypointmod.current_position": "Use Current Position",
+  "screen.waypointmod.color_panel": "Color",
+  "screen.waypointmod.hex": "HEX",
+  "screen.waypointmod.presets": "Presets",
+  "screen.waypointmod.preview": "Preview",
+  "screen.waypointmod.invalid_hex": "Enter a six-digit HEX color."
 }
