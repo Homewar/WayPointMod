@@ -50,6 +50,10 @@ fabricApi.configureTests {
 	clearRunDirectory = false
 }
 
+tasks.named("processClientResources") {
+	exclude "**/*.bbmodel"
+}
+
 processResources {
 	inputs.property "version", project.version
 	inputs.property "minecraft_version", project.minecraft_version
