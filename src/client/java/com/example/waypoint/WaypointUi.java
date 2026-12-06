@@ -3,35 +3,35 @@ package com.example.waypoint;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 final class WaypointUi {
-    static final int SCRIM = 0x8A000000;
-    static final int TEXT = 0xFFF3F3F3;
-    static final int MUTED = 0xFFB8B8B8;
-    static final int PANEL = 0xE0191919;
-    static final int CARD = 0xDD242424;
-    static final int BORDER = 0xFF606060;
-    static final int FOCUS = 0xFFE0E0E0;
-    static final int SELECTED = 0xFF414141;
+    static final int SCRIM = 0xA0000000;
+    static final int TEXT = 0xFFF2F0E7;
+    static final int MUTED = 0xFFC1C6BA;
+    static final int DISABLED = 0xFF91988E;
+    static final int PANEL = 0xFF191E1B;
+    static final int CARD = 0xFF292F2B;
+    static final int BORDER = 0xFF747E73;
+    static final int DIVIDER = 0xFF39423C;
+    static final int FOCUS = 0xFFF2F0E7;
+    static final int ACCENT = 0xFFF1CB7C;
+    static final int SELECTED = 0xFF51432A;
+    static final int HOVER = 0xFF383F39;
+    static final int DANGER = 0xFFFFA59A;
 
     private WaypointUi() {}
 
     static void frame(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int fill, int stroke) {
-        int right = x + width;
-        int bottom = y + height;
-        graphics.fill(x + 1, y + 2, right - 1, bottom - 2, fill);
-        graphics.fill(x + 2, y + 1, right - 2, y + 2, fill);
-        graphics.fill(x + 2, bottom - 2, right - 2, bottom - 1, fill);
-        graphics.fill(x + 2, y, right - 2, y + 1, stroke);
-        graphics.fill(x + 2, bottom - 1, right - 2, bottom, stroke);
-        graphics.fill(x, y + 2, x + 1, bottom - 2, stroke);
-        graphics.fill(right - 1, y + 2, right, bottom - 2, stroke);
-        graphics.fill(x + 1, y + 1, x + 2, y + 2, stroke);
-        graphics.fill(right - 2, y + 1, right - 1, y + 2, stroke);
-        graphics.fill(x + 1, bottom - 2, x + 2, bottom - 1, stroke);
-        graphics.fill(right - 2, bottom - 2, right - 1, bottom - 1, stroke);
+        graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, fill);
+        graphics.outline(x, y, width, height, stroke);
+    }
+
+    static String fit(net.minecraft.client.gui.Font font, String text, int width) {
+        if (font.width(text) <= width) return text;
+        int remaining = width - font.width("…");
+        return remaining < 0 ? "" : font.plainSubstrByWidth(text, remaining) + "…";
     }
 
     static void field(GuiGraphicsExtractor graphics, int x, int y, int width, int height, boolean focused) {
-        frame(graphics, x, y, width, height, 0xE0151515, focused ? FOCUS : BORDER);
+        frame(graphics, x, y, width, height, PANEL, focused ? FOCUS : BORDER);
     }
     static void diamond(GuiGraphicsExtractor graphics, int x, int y, int radius, int color) {
         for (int dy = -radius; dy <= radius; dy++) {

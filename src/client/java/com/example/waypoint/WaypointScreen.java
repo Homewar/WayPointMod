@@ -1,11 +1,14 @@
 package com.example.waypoint;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -15,10 +18,14 @@ import java.util.Locale;
 
 public class WaypointScreen extends Screen {
 
-    private static final int LIST_W = 380;
+    private static final int LIST_W = 480;
     private static final int SEARCH_H = 20;
+    private static final int MIN_COORDINATE_CELL_W = 30;
+    private static final int COORDINATE_CELL_H = 14;
+    private static final int COORDINATE_PADDING = 2;
 
-    private static final int ROW_H = 30;
+    private static final int ROW_H = 28;
+    private static final int ACTION_H = 20;
     private static final int ROW_GAP = 4;
 
     // row layout
@@ -28,9 +35,9 @@ public class WaypointScreen extends Screen {
 
     private EditBox search;
 
-    private Button addBtn;
+    private WaypointButton addBtn;
     private Button doneBtn;
-    private Button settingsBtn;
+    private WaypointButton settingsBtn;
 
     // tabs
     private enum Tab { ALL, DEATH, FAV, GLOBAL }
@@ -46,6 +53,7 @@ public class WaypointScreen extends Screen {
     private int listTop, listBottom;
 
     private int scrollY, maxScroll, contentH;
+    private int coordinateCellWidth;
 
     private List<WaypointStorage.Waypoint> filtered = List.of();
     private final List<Row> rows = new ArrayList<>();
@@ -64,6 +72,7 @@ public class WaypointScreen extends Screen {
 
     @Override
     protected void init() {
+        String query = search == null ? "" : search.getValue();
         this.clearWidgets();
         rows.clear();
 
@@ -79,7 +88,9 @@ public class WaypointScreen extends Screen {
         search = new EditBox(this.font, listLeft + 22, y + 6, listWidth - 28, SEARCH_H - 6,
                 Component.translatable("screen.waypointmod.search"));
         search.setBordered(false);
+        search.setTextColor(WaypointUi.TEXT);
         search.setHint(Component.translatable("screen.waypointmod.search"));
+        search.setValue(query);
         search.setResponder(s -> refreshAndLayout()); // without recreating row buttons
         addRenderableWidget(search);
         y += SEARCH_H + 6;
@@ -99,26 +110,35 @@ public class WaypointScreen extends Screen {
         tabGlobalBtn = addRenderableWidget(new WaypointButton(listLeft + (tabW + gap) * 3, tabY, tabW, tabH,
                 "screen.waypointmod.tab.global", b -> setTab(Tab.GLOBAL)));
         tabGlobalBtn.active = false;
+        tabGlobalBtn.describe(Component.translatable("screen.waypointmod.tab.global"));
+        for (WaypointButton button : List.of(tabAllBtn, tabDeathBtn, tabFavBtn)) {
+            button.describe(button.getMessage());
+        }
 
         y += tabH + 10;
 
         // list viewport
         listTop = y;
-        listBottom = this.height - 52;
-        if (listBottom < listTop + 30) listBottom = listTop + 30;
+        listBottom = this.height - 38;
+
 
         // bottom buttons
         int btnY = this.height - 28;
 
-        addBtn = addRenderableWidget(new WaypointButton(listLeft, btnY, 70, 20,
+        int footerWidth = (listWidth - 8) / 3;
+        addBtn = addRenderableWidget(new WaypointButton(listLeft, btnY, footerWidth, 20,
                 "screen.waypointmod.add", b -> addHere()));
-        ((WaypointButton) addBtn).selected = true;
-        settingsBtn = addRenderableWidget(new WaypointButton(listLeft + 76, btnY, listWidth - 152, 20,
+        addBtn.primary = true;
+        addBtn.describe(addBtn.getMessage());
+        settingsBtn = addRenderableWidget(new WaypointButton(listLeft + footerWidth + 4, btnY, listWidth - 2 * footerWidth - 8, 20,
                 "screen.waypointmod.settings", b -> {
                     if (this.minecraft != null) this.minecraft.gui.setScreen(new WaypointSettingsScreen(this));
                 }));
-        doneBtn = addRenderableWidget(new WaypointButton(listRight - 70, btnY, 70, 20,
+        doneBtn = addRenderableWidget(new WaypointButton(listRight - footerWidth, btnY, footerWidth, 20,
                 "screen.waypointmod.done", b -> onClose()));
+
+        settingsBtn.describe(settingsBtn.getMessage());
+        settingsBtn.setGlyph(Component.translatable("screen.waypointmod.settings.short").getString());
 
         // create row slots once for current viewport
         createRowWidgets();
@@ -132,8 +152,9 @@ public class WaypointScreen extends Screen {
         int viewportH = Math.max(1, listBottom - listTop);
         rowSlots = Math.max(1, viewportH / (ROW_H + ROW_GAP)) + 2;
 
-        int rightBtnAreaW = BTN_COUNT * BTN_W + (BTN_COUNT - 1) * BTN_GAP;
-        int mainW = listWidth - rightBtnAreaW - 10;
+        int buttonWidth = listWidth < 360 ? 14 : BTN_W;
+        int rightBtnAreaW = BTN_COUNT * buttonWidth + 3 * BTN_GAP + 8;
+        int mainW = listWidth - rightBtnAreaW - 8;
 
         for (int i = 0; i < rowSlots; i++) {
             final int slot = i;
@@ -143,19 +164,20 @@ public class WaypointScreen extends Screen {
                     null, b -> editRowSlot(slot));
 
             r.main.cardSurface = true;
-            int bx = listLeft + mainW + 6;
-            int step = BTN_W + BTN_GAP;
-            r.hide = new WaypointButton(bx, 0, BTN_W, 20, Component.empty(), "◉",
+            int bx = listLeft + mainW + 4;
+            int step = buttonWidth + BTN_GAP;
+            r.hide = new WaypointButton(bx, 0, buttonWidth, ACTION_H, Component.empty(), "◉",
                     b -> toggleHiddenSlot(slot));
-            r.fav = new WaypointButton(bx + step, 0, BTN_W, 20, Component.empty(), "★",
+            r.fav = new WaypointButton(bx + step, 0, buttonWidth, ACTION_H, Component.empty(), "★",
                     b -> toggleFavoriteSlot(slot));
-            r.priority = new WaypointButton(bx + step * 2, 0, BTN_W, 20, Component.empty(), "◆",
+            r.priority = new WaypointButton(bx + step * 2, 0, buttonWidth, ACTION_H, Component.empty(), "◆",
                     b -> togglePrioritySlot(slot));
-            r.send = new WaypointButton(bx + step * 3, 0, BTN_W, 20, Component.empty(), "✉",
+            r.send = new WaypointButton(bx + step * 3, 0, buttonWidth, ACTION_H, Component.empty(), "✉",
                     b -> sendSlotToChat(slot));
-            r.del = new WaypointButton(bx + step * 4, 0, BTN_W, 20, Component.empty(), "×",
+            r.del = new WaypointButton(bx + step * 3 + buttonWidth + 8, 0, buttonWidth, ACTION_H, Component.empty(), "×",
                     b -> deleteSlot(slot));
             r.send.describe(Component.translatable("screen.waypointmod.action.share"));
+            r.del.destructive = true;
             r.del.describe(Component.translatable("screen.waypointmod.action.delete"));
 
             rows.add(r);
@@ -171,6 +193,13 @@ public class WaypointScreen extends Screen {
 
     private void refreshAndLayout() {
         refreshFiltered();
+        coordinateCellWidth = MIN_COORDINATE_CELL_W;
+        for (var waypoint : filtered) {
+            for (String coordinate : coordinateLabels(waypoint)) {
+                coordinateCellWidth = Math.max(coordinateCellWidth,
+                        font.width(coordinate) + 2 * COORDINATE_PADDING);
+            }
+        }
         recomputeScrollLimits();
         layoutRows();
         updateTabButtons();
@@ -237,31 +266,24 @@ public class WaypointScreen extends Screen {
             r.wp = w;
             r.visible = vis;
 
+            int actionY = y + (ROW_H - ACTION_H) / 2;
             setRowWidget(r.main, y, vis);
-            setRowWidget(r.hide, y + 5, vis);
-            setRowWidget(r.fav,  y + 5, vis);
-            setRowWidget(r.priority, y + 5, vis);
-            setRowWidget(r.send, y + 5, vis);
-            setRowWidget(r.del,  y + 5, vis);
+            setRowWidget(r.hide, actionY, vis);
+            setRowWidget(r.fav,  actionY, vis);
+            setRowWidget(r.priority, actionY, vis);
+            setRowWidget(r.send, actionY, vis);
+            setRowWidget(r.del,  actionY, vis);
 
             if (!vis || w == null) continue;
 
             String name = (w.name == null ? Component.translatable("screen.waypointmod.unnamed").getString() : w.name);
             int dist = (mc.player == null) ? 0 : (int) Math.round(Math.sqrt(distSq(mc, w)));
 
-            String flags = "";
-            if (w.hidden) flags += " [H]";
-            boolean isDeath = "death".equalsIgnoreCase(w.kind);
-            if (isDeath) flags += " [D]";
-
-            String star = w.favorite ? "★ " : "";
-
-            r.main.setMessage(Component.empty()
-                    .append(Component.literal(star + name + flags + "  ("))
-                    .append(Component.translatable("screen.waypointmod.distance_m", dist))
-                    .append(Component.literal(")")));
-
-            r.main.selected = w.priority;
+            r.main.describe(Component.translatable("screen.waypointmod.row.edit", name, w.x, w.y, w.z,
+                    Component.translatable("screen.waypointmod.distance_m", dist)));
+            r.hide.setGlyph(w.hidden ? "○" : "◉");
+            r.fav.setGlyph(w.favorite ? "★" : "☆");
+            r.priority.setGlyph(w.priority ? "◆" : "◇");
             r.hide.selected = !w.hidden;
             r.fav.selected = w.favorite;
             r.priority.selected = w.priority;
@@ -274,10 +296,11 @@ public class WaypointScreen extends Screen {
         }
     }
 
-    private void setRowWidget(Button b, int y, boolean vis) {
+    private void setRowWidget(WaypointButton b, int y, boolean vis) {
         b.setY(y);
-        b.visible = vis;
-        b.active = vis;
+        b.clipVertically(listTop, listBottom);
+        b.visible = vis && y + b.getHeight() > listTop && y < listBottom;
+        b.active = b.visible;
     }
 
     private WaypointStorage.Waypoint wpForSlot(int slot) {
@@ -295,8 +318,13 @@ public class WaypointScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null) return;
-        WaypointStorage.remove(mc, w.name);
-        refreshAndLayout();
+        mc.gui.setScreen(new ConfirmScreen(confirmed -> {
+            if (confirmed) WaypointStorage.remove(mc, w.name);
+            mc.gui.setScreen(this);
+        }, Component.translatable("screen.waypointmod.delete_title", w.name),
+                Component.translatable("screen.waypointmod.delete_message"),
+                Component.translatable("screen.waypointmod.delete"),
+                Component.translatable("screen.waypointmod.cancel")));
     }
 
     private void toggleHiddenSlot(int slot) {
@@ -359,13 +387,25 @@ public class WaypointScreen extends Screen {
     private boolean handleScroll(double mouseX, double mouseY, double amount) {
         if (mouseX < listLeft || mouseX >= listRight || mouseY < listTop || mouseY >= listBottom) return false;
 
+        return scrollBy(-(int) Math.round(amount * 18));
+    }
+
+    private boolean scrollBy(int amount) {
         int old = scrollY;
-        scrollY = Mth.clamp(scrollY - (int) Math.round(amount * 18), 0, maxScroll);
+        scrollY = Mth.clamp(scrollY + amount, 0, maxScroll);
         if (scrollY != old) {
             layoutRows();
             return true;
         }
         return false;
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        int page = Math.max(ROW_H, listBottom - listTop - ROW_H);
+        if (event.key() == InputConstants.KEY_PAGEUP && scrollBy(-page)) return true;
+        if (event.key() == InputConstants.KEY_PAGEDOWN && scrollBy(page)) return true;
+        return super.keyPressed(event);
     }
 
     @Override
@@ -378,34 +418,47 @@ public class WaypointScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, this.width, this.height, WaypointUi.SCRIM);
 
-        g.centeredText(this.font, this.title, this.width / 2, 10, WaypointUi.TEXT);
-        int titleEdge = font.width(title) / 2 + 13;
-        WaypointUi.diamond(g, width / 2 - titleEdge, 14, 4, WaypointUi.FOCUS);
-        g.fill(listLeft, 14, width / 2 - titleEdge - 7, 15, 0x808C8C8C);
-        g.fill(width / 2 + titleEdge, 14, listRight, 15, 0x808C8C8C);
-
-        // scissor for list
-        WaypointUi.frame(g, listLeft - 3, listTop - 4, listWidth + 6,
-                listBottom - listTop + 8, 0xB4131313, WaypointUi.BORDER);
+        g.text(font, title, listLeft, 10, WaypointUi.TEXT, false);
+        WaypointUi.frame(g, listLeft, listTop - 1, listWidth, listBottom - listTop + 2,
+                WaypointUi.PANEL, WaypointUi.BORDER);
         g.enableScissor(listLeft, listTop, listRight, listBottom);
+        if (filtered.isEmpty()) {
+            String key = !search.getValue().isBlank() ? "search" : switch (tab) {
+                case DEATH -> "death";
+                case FAV -> "favorites";
+                default -> "waypoints";
+            };
+            String message = Component.translatable("screen.waypointmod.empty." + key).getString();
+            g.textWithWordWrap(font, Component.literal(message), listLeft + 8, listTop + 12,
+                    listWidth - 16, WaypointUi.MUTED, false);
+        }
         for (Row r : rows) {
             if (!r.visible) continue;
 
             int rowY = r.main.getY();
-            int color = 0xFF000000 | r.wp.color;
-            WaypointUi.frame(g, listLeft, rowY, listWidth, ROW_H, WaypointUi.CARD,
-                    r.wp.priority ? WaypointUi.FOCUS : 0xFF414141);
-            g.fill(listLeft + 2, rowY + 4, listLeft + 4, rowY + ROW_H - 4, color);
-            WaypointUi.diamond(g, listLeft + 17, rowY + 15, 7, 0xFF444444);
-            WaypointUi.diamond(g, listLeft + 17, rowY + 15, 5, color);
-            WaypointUi.diamond(g, listLeft + 17, rowY + 15, 2, 0xFFF8F8F8);
+            g.fill(listLeft + 1, rowY + ROW_H, listRight - 1, rowY + ROW_H + 1, WaypointUi.DIVIDER);
             r.main.extractRenderState(g, mouseX, mouseY, partialTick);
-            int textWidth = r.main.getWidth() - 34;
-            g.text(font, font.plainSubstrByWidth(r.main.getMessage().getString(), textWidth),
-                    listLeft + 31, rowY + 6, WaypointUi.TEXT, false);
-            String coordinates = "X: " + r.wp.x + "   Y: " + r.wp.y + "   Z: " + r.wp.z;
-            g.text(font, font.plainSubstrByWidth(coordinates, textWidth),
-                    listLeft + 31, rowY + 17, WaypointUi.MUTED, false);
+            int centerY = rowY + ROW_H / 2;
+            int textY = centerY - 4;
+            WaypointUi.diamond(g, listLeft + 12, centerY, 5, WaypointUi.FOCUS);
+            WaypointUi.diamond(g, listLeft + 12, centerY, 4, 0xFF000000 | r.wp.color);
+
+            int textX = listLeft + 24;
+            int textRight = listLeft + r.main.getWidth() - 6;
+            int dist = (int) Math.round(Math.sqrt(distSq(Minecraft.getInstance(), r.wp)));
+            String distance = distanceLabel(dist);
+            int distanceWidth = font.width(distance);
+            int distanceX = textRight - distanceWidth;
+            int coordinateRight = textRight - Math.max(distanceWidth, font.width(distanceLabel(999))) - 8;
+            int contentWidth = coordinateRight - textX;
+            int cellWidth = Math.min(coordinateCellWidth, (contentWidth - Math.max(24, contentWidth / 4)) / 3);
+            int coordinateX = coordinateRight - cellWidth * 3;
+
+            String name = r.wp.name == null ? Component.translatable("screen.waypointmod.unnamed").getString() : r.wp.name;
+            g.text(font, WaypointUi.fit(font, name, coordinateX - textX - 8), textX, textY,
+                    r.wp.hidden ? WaypointUi.MUTED : WaypointUi.TEXT, false);
+            g.text(font, distance, distanceX, textY, WaypointUi.MUTED, false);
+            drawCoordinates(g, r.wp, coordinateX, centerY - COORDINATE_CELL_H / 2, cellWidth);
             r.hide.extractRenderState(g, mouseX, mouseY, partialTick);
             r.fav.extractRenderState(g, mouseX, mouseY, partialTick);
             r.priority.extractRenderState(g, mouseX, mouseY, partialTick);
@@ -419,9 +472,12 @@ public class WaypointScreen extends Screen {
         WaypointUi.field(g, listLeft, search.getY() - 6, listWidth, SEARCH_H, search.isFocused());
         int sx = listLeft + 11;
         int sy = search.getY() + 2;
-        WaypointUi.frame(g, sx - 3, sy - 3, 7, 7, 0, WaypointUi.MUTED);
+        g.outline(sx - 3, sy - 3, 7, 7, WaypointUi.MUTED);
         g.fill(sx + 2, sy + 2, sx + 4, sy + 4, WaypointUi.MUTED);
         g.fill(sx + 4, sy + 4, sx + 5, sy + 5, WaypointUi.MUTED);
+        if (search.isFocused() && search.getValue().isEmpty()) {
+            g.text(font, search.getMessage(), search.getX() + 8, search.getY(), WaypointUi.MUTED, false);
+        }
         search.extractRenderState(g, mouseX, mouseY, partialTick);
         tabAllBtn.extractRenderState(g, mouseX, mouseY, partialTick);
         tabDeathBtn.extractRenderState(g, mouseX, mouseY, partialTick);
@@ -435,6 +491,30 @@ public class WaypointScreen extends Screen {
         drawScrollbar(g);
     }
 
+    private String distanceLabel(int meters) {
+        String key = listWidth < 360 ? "screen.waypointmod.distance_label.short" : "screen.waypointmod.distance_label";
+        return Component.translatable(key,
+                Component.translatable("screen.waypointmod.distance_m", meters)).getString();
+    }
+
+    private static String[] coordinateLabels(WaypointStorage.Waypoint waypoint) {
+        return new String[]{"X: " + waypoint.x, "Y: " + waypoint.y, "Z: " + waypoint.z};
+    }
+
+    private void drawCoordinates(GuiGraphicsExtractor g, WaypointStorage.Waypoint waypoint, int x, int y, int cellWidth) {
+        String[] coordinates = coordinateLabels(waypoint);
+        WaypointUi.frame(g, x, y, cellWidth * coordinates.length, COORDINATE_CELL_H,
+                WaypointUi.CARD, WaypointUi.DIVIDER);
+        for (int i = 0; i < coordinates.length; i++) {
+            int left = x + i * cellWidth;
+            if (i > 0) {
+                g.fill(left, y + 1, left + 1, y + COORDINATE_CELL_H - 1, WaypointUi.DIVIDER);
+            }
+            String label = WaypointUi.fit(font, coordinates[i], cellWidth - 2 * COORDINATE_PADDING);
+            g.text(font, label, left + (cellWidth - font.width(label)) / 2, y + (COORDINATE_CELL_H - 8) / 2, WaypointUi.MUTED, false);
+        }
+    }
+
     private void drawScrollbar(GuiGraphicsExtractor g) {
         int viewportH = Math.max(1, listBottom - listTop);
         if (contentH <= viewportH) return;
@@ -444,14 +524,14 @@ public class WaypointScreen extends Screen {
         int y1 = listTop;
         int y2 = listBottom;
 
-        g.fill(x1, y1, x2, y2, 0x21FFFFFF);
+        g.fill(x1, y1, x2, y2, WaypointUi.DIVIDER);
 
         float ratio = viewportH / (float) contentH;
         int thumbH = Mth.clamp((int) (viewportH * ratio), 16, viewportH);
         int maxMove = viewportH - thumbH;
 
         int thumbY = y1 + (maxScroll == 0 ? 0 : (int) (maxMove * (scrollY / (float) maxScroll)));
-        g.fill(x1, thumbY, x2, thumbY + thumbH, 0x80FFFFFF);
+        g.fill(x1, thumbY, x2, thumbY + thumbH, WaypointUi.BORDER);
     }
 
     @Override
@@ -501,9 +581,4 @@ public class WaypointScreen extends Screen {
         if (tabGlobalBtn != null) tabGlobalBtn.active = false;
     }
 
-    @Override
-    public void resize(int width, int height) {
-        super.resize(width, height);
-        init();
-    }
 }

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 
 public final class WaypointClientGameTest implements FabricClientGameTest {
     @Override
@@ -119,9 +120,38 @@ public final class WaypointClientGameTest implements FabricClientGameTest {
                 }
             });
 
+            context.setScreen(WaypointScreen::new);
+            context.waitForScreen(WaypointScreen.class);
+            context.clickScreenButton("screen.waypointmod.action.delete");
+            context.waitForScreen(ConfirmScreen.class);
+            context.clickScreenButton("screen.waypointmod.cancel");
+            context.waitForScreen(WaypointScreen.class);
+            context.waitFor(client -> hasWaypoint(client, "PortTest"));
+            context.clickScreenButton("screen.waypointmod.action.delete");
+            context.waitForScreen(ConfirmScreen.class);
+            context.clickScreenButton("screen.waypointmod.delete");
+            context.waitForScreen(WaypointScreen.class);
+            context.waitFor(client -> !hasWaypoint(client, "PortTest"));
+            context.setScreen(() -> null);
+
             context.runOnClient(client -> client.options.improvedTransparency().set(true));
             context.waitTicks(10);
             context.takeScreenshot("waypoint-improved-transparency");
+
+            world.getServer().runCommand("tp @a 0.5 -60 0.5 0 0");
+            context.runOnClient(client -> {
+                WaypointStorage.set(client, "Village", 0, -60, 480, 0xE2B653);
+                WaypointStorage.set(client, "Harbor", 3, -60, 560, 0x55C6C9);
+                WaypointStorage.set(client, "Mine", -4, -72, 620, 0xA7A7A7);
+                WaypointStorage.set(client, "Ridge", -220, 32, 400, 0xFFC665);
+                WaypointStorage.set(client, "Tunnel", 90, -63, 400, 0x54C9EC);
+            });
+            context.waitTicks(12);
+            context.takeScreenshot("locator-cluster");
+            context.getInput().holdKey(InputConstants.KEY_LSHIFT);
+            context.waitTicks(3);
+            context.takeScreenshot("locator-cluster-expanded");
+            context.getInput().releaseKey(InputConstants.KEY_LSHIFT);
 
             world.getServer().runCommand("execute in minecraft:the_nether run tp @a 0 90 0");
             context.waitFor(client -> hasWaypoint(client, "Entered_the_nether"));

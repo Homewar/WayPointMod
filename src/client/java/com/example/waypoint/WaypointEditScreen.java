@@ -85,26 +85,28 @@ public class WaypointEditScreen extends Screen {
         zField = input(left + (coordWidth + 6) * 2 + 15, panelY + 65, coordWidth - 15, "Z", previousZ);
         var positionButton = addRenderableWidget(new WaypointButton(left + inner - positionWidth, panelY + 65,
                 positionWidth, 17, "screen.waypointmod.current_position", b -> useCurrentPosition()));
-        positionButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(positionButton.getMessage()));
+        positionButton.describe(positionButton.getMessage());
+        positionButton.setGlyph(Component.translatable("screen.waypointmod.current_position.short").getString());
 
         int footer = panelY + panelHeight - 24;
         int half = (inner - 6) / 2;
         colorCardX = left;
         cardY = panelY + 89;
-        colorCardWidth = inner * 61 / 100;
+        colorCardWidth = Math.min(inner - 58, Math.max(inner * 61 / 100, inner - 124));
         cardHeight = footer - cardY - 12;
         previewX = left + colorCardWidth + 6;
         previewWidth = inner - colorCardWidth - 6;
         pickerX = left + 8;
         pickerY = cardY + 22;
-        pickerSize = Math.max(2, Math.min(76, Math.min(cardHeight - 29, colorCardWidth - 106)));
+        pickerSize = Math.max(2, Math.min(76, Math.min(cardHeight - 27, colorCardWidth - 112)));
         hueX = pickerX + pickerSize + 6;
         controlsX = hueX + HUE_W + 8;
         int controlsWidth = left + colorCardWidth - 8 - controlsX;
+        int controlsY = Math.min(pickerY, footer - 88);
         draggingSV = false;
         draggingHue = false;
 
-        hexField = input(controlsX + 17, pickerY + 10, controlsWidth - 17, "screen.waypointmod.hex",
+        hexField = input(controlsX + 17, controlsY + 10, controlsWidth - 17, "screen.waypointmod.hex",
                 String.format("#%06X", selectedColor));
         hexField.setMaxLength(7);
         hexField.setResponder(this::readHex);
@@ -112,24 +114,26 @@ public class WaypointEditScreen extends Screen {
         for (int i = 0; i < PRESETS.length; i++) {
             int color = PRESETS[i];
             var swatch = new WaypointButton(controlsX + (i % 4) * (swatchWidth + 3),
-                    pickerY + 39 + (i / 4) * 13, swatchWidth, 11,
+                    controlsY + 39 + (i / 4) * 13, swatchWidth, 11,
                     Component.empty(), "", b -> selectColor(color));
             swatch.swatch = color;
             swatch.describe(Component.literal(String.format("#%06X", color)));
             presetButtons[i] = addRenderableWidget(swatch);
         }
-        int actionY = pickerY + 64;
+        int actionY = controlsY + 64;
         int actionWidth = (controlsWidth - 3) / 2;
-        addRenderableWidget(new WaypointButton(controlsX, actionY, actionWidth, 12,
+        var randomButton = addRenderableWidget(new WaypointButton(controlsX, actionY, actionWidth, 14,
                 "screen.waypointmod.color.random", b -> selectColor(new Random().nextInt(0x1000000))));
-        addRenderableWidget(new WaypointButton(controlsX + actionWidth + 3, actionY,
-                controlsWidth - actionWidth - 3, 12, "screen.waypointmod.color.reset", b -> selectColor(draft.color)));
+        var resetButton = addRenderableWidget(new WaypointButton(controlsX + actionWidth + 3, actionY,
+                controlsWidth - actionWidth - 3, 14, "screen.waypointmod.color.reset", b -> selectColor(draft.color)));
+        randomButton.describe(randomButton.getMessage());
+        resetButton.describe(resetButton.getMessage());
 
         addRenderableWidget(new WaypointButton(left, footer, half, 17,
                 "screen.waypointmod.cancel", b -> onClose()));
         saveButton = addRenderableWidget(new WaypointButton(left + half + 6, footer, inner - half - 6, 17,
                 "screen.waypointmod.save", b -> save()));
-        saveButton.selected = true;
+        saveButton.primary = true;
         xField.setResponder(value -> validateCoordinates());
         yField.setResponder(value -> validateCoordinates());
         zField.setResponder(value -> validateCoordinates());
@@ -241,10 +245,9 @@ public class WaypointEditScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, WaypointUi.SCRIM);
         WaypointUi.frame(g, panelX, panelY, panelWidth, panelHeight, WaypointUi.PANEL, WaypointUi.BORDER);
-        int widthOfTitle = font.width(title);
-        WaypointUi.diamond(g, width / 2 - widthOfTitle / 2 - 11, panelY + 14, 4, WaypointUi.FOCUS);
-        g.centeredText(font, title, width / 2, panelY + 10, WaypointUi.TEXT);
-        g.fill(panelX + 9, panelY + 24, panelX + panelWidth - 9, panelY + 25, 0xAAB0B0B0);
+        g.text(font, WaypointUi.fit(font, title.getString(), panelWidth - 24),
+                panelX + 12, panelY + 8, WaypointUi.TEXT, false);
+        g.fill(panelX + 12, panelY + 21, panelX + panelWidth - 12, panelY + 22, WaypointUi.DIVIDER);
 
         drawField(g, name, Component.translatable("screen.waypointmod.name"));
         g.text(font, Component.translatable("screen.waypointmod.coordinates"), panelX + 12, panelY + 54,
@@ -253,22 +256,24 @@ public class WaypointEditScreen extends Screen {
         drawAxis(g, yField, "Y");
         drawAxis(g, zField, "Z");
 
-        WaypointUi.frame(g, colorCardX, cardY, colorCardWidth, cardHeight, WaypointUi.CARD, WaypointUi.BORDER);
+        g.fill(colorCardX, cardY, colorCardX + colorCardWidth, cardY + 1, WaypointUi.DIVIDER);
         g.text(font, Component.translatable("screen.waypointmod.color_panel"),
                 colorCardX + 8, cardY + 8, WaypointUi.TEXT, false);
         drawSVSquare(g, pickerX, pickerY);
         drawHueBar(g, hueX, pickerY, pickerSize);
         drawSVMarker(g, pickerX, pickerY);
         drawHueMarker(g, hueX, pickerY, pickerSize);
-        WaypointUi.frame(g, controlsX, pickerY + 10, 14, 17, 0xFF000000 | selectedColor, WaypointUi.FOCUS);
+        WaypointUi.frame(g, controlsX, hexField.getY() - 4, 14, 17, 0xFF000000 | selectedColor, WaypointUi.FOCUS);
         drawField(g, hexField, Component.translatable("screen.waypointmod.hex"));
         g.text(font, Component.translatable("screen.waypointmod.presets"),
-                controlsX, pickerY + 29, WaypointUi.MUTED, false);
+                controlsX, hexField.getY() + 15, WaypointUi.MUTED, false);
         drawPreview(g);
         if (!saveButton.active) {
             String key = isValidHex(hexField.getValue())
                     ? "screen.waypointmod.invalid_coordinates" : "screen.waypointmod.invalid_hex";
-            g.text(font, Component.translatable(key), panelX + 12, saveButton.getY() - 10, 0xFFE8E8E8, false);
+            String error = Component.translatable(key).getString();
+            g.text(font, WaypointUi.fit(font, error, panelWidth - 24), panelX + 12, saveButton.getY() - 10,
+                    WaypointUi.DANGER, false);
         }
         super.extractRenderState(g, mouseX, mouseY, partialTick);
     }
@@ -277,18 +282,19 @@ public class WaypointEditScreen extends Screen {
         int x = field.getX() - 20;
         int y = field.getY() - 4;
         WaypointUi.field(graphics, x, y, field.getWidth() + 25, 17, field.isFocused());
-        graphics.fill(x + 2, y + 2, x + 15, y + 15, 0xFF303030);
+        graphics.fill(x + 2, y + 2, x + 15, y + 15, WaypointUi.CARD);
         graphics.centeredText(font, axis, x + 8, y + 5, WaypointUi.TEXT);
     }
 
     private void drawPreview(GuiGraphicsExtractor graphics) {
-        WaypointUi.frame(graphics, previewX, cardY, previewWidth, cardHeight, WaypointUi.CARD, WaypointUi.BORDER);
-        graphics.text(font, Component.translatable("screen.waypointmod.preview"),
+        graphics.fill(previewX, cardY, previewX + previewWidth, cardY + 1, WaypointUi.DIVIDER);
+        graphics.text(font, WaypointUi.fit(font, Component.translatable("screen.waypointmod.preview").getString(), previewWidth - 10),
                 previewX + 8, cardY + 8, WaypointUi.TEXT, false);
         int x = previewX + 6;
         int y = cardY + 21;
         int w = previewWidth - 12;
         int h = cardHeight - 27;
+        graphics.enableScissor(x, y, x + w, y + h);
         graphics.blit(RenderPipelines.GUI_TEXTURED, PREVIEW_BACKGROUND, x, y, 0f, 104f,
                 w, h, 256, 150, 256, 256);
         graphics.fill(x, y, x + w, y + h, 0x45090909);
@@ -299,7 +305,7 @@ public class WaypointEditScreen extends Screen {
         String label = name.getValue().isBlank() ? title.getString() : name.getValue();
         String visible = font.plainSubstrByWidth(label, w - 20);
         int tag = font.width(visible) + 10;
-        WaypointUi.frame(graphics, center - tag / 2, flagY - 20, tag, 15, WaypointUi.PANEL, cloth);
+        WaypointUi.frame(graphics, center - tag / 2, flagY - 20, tag, 15, WaypointUi.PANEL, WaypointUi.BORDER);
         graphics.centeredText(font, visible, center, flagY - 16, WaypointUi.TEXT);
         graphics.fill(center - 12, flagY, center + 12, flagY + 3, 0xFFBE9251);
         graphics.fill(center - 9, flagY + 3, center + 9, flagY + 23, cloth);
@@ -313,6 +319,7 @@ public class WaypointEditScreen extends Screen {
         WaypointUi.diamond(graphics, center, flagY + 13, 5, 0xFFFFE7C3);
         WaypointUi.diamond(graphics, center, flagY + 13, 3, cloth);
         WaypointUi.diamond(graphics, center, flagY + 13, 1, 0xFFFFE7C3);
+        graphics.disableScissor();
     }
 
     private void drawField(GuiGraphicsExtractor graphics, EditBox field, Component label) {
