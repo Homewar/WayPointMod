@@ -62,6 +62,11 @@ public final class WaypointClientGameTest implements FabricClientGameTest {
             context.takeScreenshot("waypoint-banner-close");
             context.waitTicks(7);
             context.takeScreenshot("waypoint-banner-wave");
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            context.waitFor(client -> client.gui.hud.isHidden());
+            context.takeScreenshot("waypoint-banner-hidden-hud");
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            context.waitFor(client -> !client.gui.hud.isHidden());
             world.getServer().runCommand("time set midnight");
             context.waitTicks(25);
             context.takeScreenshot("waypoint-banner-night");

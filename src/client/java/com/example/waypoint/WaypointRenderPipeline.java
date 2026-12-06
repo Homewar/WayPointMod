@@ -96,7 +96,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
     private void submitNames(LevelRenderContext context) {
         phase = (System.nanoTime() % 6_000_000_000L) / 6_000_000_000.0 * Math.TAU;
         Minecraft mc = Minecraft.getInstance();
-        if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null || mc.gui.hud.isHidden()) return;
+        if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null) return;
 
         if (USE_LEVEL_COLLECTOR) renderWaypoints(context, true);
 
@@ -137,8 +137,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
 
     private void renderWaypoints(LevelRenderContext context, boolean submit) {
         Minecraft mc = Minecraft.getInstance();
-        if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null
-                || mc.gui.hud.isHidden()) return;
+        if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null) return;
 
         PoseStack poseStack = context.poseStack();
         if (poseStack == null) return;
