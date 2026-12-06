@@ -69,7 +69,7 @@ public final class WaypointHud {
 
         // ВАЖНО: берём all, чтобы favorites учитывались всегда одинаково.
         // Hidden отфильтруем тут.
-        List<WaypointStorage.Waypoint> src = WaypointStorage.listForCurrentAll(mc);
+        List<WaypointStorage.Waypoint> src = WaypointStorage.listForDisplay(mc);
         if (src.isEmpty())
             return;
 
@@ -111,7 +111,7 @@ public final class WaypointHud {
             int dist = (int) Math.round(Math.sqrt(distSq(mc, wp)));
             String arrow = arrowTo(mc, wp);
 
-            String name = (wp.name == null) ? Component.translatable("screen.waypointmod.unnamed").getString() : wp.name;
+            String name = (wp.name == null) ? Component.translatable("screen.waypointmod.unnamed").getString() : wp.displayName();
             String star = wp.favorite ? "★ " : "";
             String line = arrow + " " + star + name + Component.translatable("hud.waypointmod.distance_brackets", dist).getString();
 

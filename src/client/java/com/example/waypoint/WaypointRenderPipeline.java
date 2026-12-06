@@ -12,6 +12,8 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
@@ -20,6 +22,8 @@ import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
@@ -46,9 +50,20 @@ public final class WaypointRenderPipeline implements AutoCloseable {
 
     private static final Identifier BANNER_TEXTURE = Identifier.fromNamespaceAndPath(
             WaypointMod.MOD_ID, "textures/entity/waypoint_banner.png");
+    // Iris composites its own render targets, so submit compatible geometry through the level collector.
+    private static final boolean USE_LEVEL_COLLECTOR = FabricLoader.getInstance().isModLoaded("iris");
     // Reserve a white tile in the atlas for the solid-colored lines of the ground ring.
     private static final float SOLID_U = 122f / 128f;
     private static final float SOLID_V = 58f / 128f;
+
+    // Keep a banner-specific layout so shader mods do not extend it as a vanilla mesh.
+    // Attribute order matches the input locations in waypoint_banner.vsh.
+    private static final VertexFormat BANNER_VERTEX_FORMAT = VertexFormat.builder(0)
+            .addAttribute("Position", DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP.getElement("Position").format())
+            .addAttribute("UV0", DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP.getElement("UV0").format())
+            .addAttribute("Color", DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP.getElement("Color").format())
+            .addAttribute("UV2", DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP.getElement("UV2").format())
+            .build();
 
     // Depth-tested geometry stays anchored to the target block.
     private static final RenderPipeline BLOCK_POINTER = RenderPipelines.register(
@@ -57,7 +72,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
                     .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER2)
                     .withVertexShader(Identifier.fromNamespaceAndPath(WaypointMod.MOD_ID, "core/waypoint_banner"))
                     .withFragmentShader(Identifier.fromNamespaceAndPath(WaypointMod.MOD_ID, "core/waypoint_banner"))
-                    .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP)
+                    .withVertexBinding(0, BANNER_VERTEX_FORMAT)
                     .withPrimitiveTopology(PrimitiveTopology.QUADS)
                     .withCull(false)
                     .build()
@@ -83,16 +98,18 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         Minecraft mc = Minecraft.getInstance();
         if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null || mc.gui.hud.isHidden()) return;
 
+        if (USE_LEVEL_COLLECTOR) renderWaypoints(context, true);
+
         var camera = mc.gameRenderer.mainCamera();
         var position = camera.position();
         var pose = context.poseStack();
-        for (var waypoint : WaypointStorage.listForCurrent(mc)) {
+        for (var waypoint : WaypointStorage.listForWorldRender(mc)) {
             double x = waypoint.x + 0.5;
             double z = waypoint.z + 0.5;
             float fade = distanceFade(mc, x, waypoint.y, z);
             if (fade <= 0 || waypoint.name == null || waypoint.name.isBlank()) continue;
 
-            var name = Component.literal(waypoint.name);
+            var name = Component.literal(waypoint.displayName());
             pose.pushPose();
             pose.translate(x - position.x, waypoint.y + 2.46 + 0.045 * Math.sin(phase * 2) - position.y, z - position.z);
             pose.mulPose(camera.rotation());
@@ -110,14 +127,15 @@ public final class WaypointRenderPipeline implements AutoCloseable {
     }
 
     private void extractAndDraw(LevelRenderContext context) {
-        renderWaypoints(context);
+        if (USE_LEVEL_COLLECTOR) return;
+        renderWaypoints(context, false);
 
         if (buffer != null) {
             drawPointer(Minecraft.getInstance(), BLOCK_POINTER);
         }
     }
 
-    private void renderWaypoints(LevelRenderContext context) {
+    private void renderWaypoints(LevelRenderContext context, boolean submit) {
         Minecraft mc = Minecraft.getInstance();
         if (!WaypointStorage.isEnabled() || mc.player == null || mc.level == null
                 || mc.gui.hud.isHidden()) return;
@@ -129,27 +147,27 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         try {
             poseStack.translate(-camera.x, -camera.y, -camera.z);
             Matrix4f matrix = poseStack.last().pose();
-            for (var waypoint : WaypointStorage.listForCurrent(mc)) {
+            for (var waypoint : WaypointStorage.listForWorldRender(mc)) {
                 double x = waypoint.x + 0.5;
                 double z = waypoint.z + 0.5;
                 float fade = distanceFade(mc, x, waypoint.y, z);
                 if (fade <= 0) continue;
-                if (buffer == null) {
-                    buffer = new BufferBuilder(ALLOCATOR, BLOCK_POINTER.getPrimitiveTopology(),
-                            BLOCK_POINTER.getVertexFormatBinding(0));
-                }
                 double baseY = waypoint.y + 1.035;
                 double facing = Math.atan2(camera.z - z, camera.x - x);
                 int lowerLight = LightCoordsUtil.getLightCoords(mc.level, BlockPos.containing(x, baseY + 0.55, z));
                 int upperLight = LightCoordsUtil.getLightCoords(mc.level, BlockPos.containing(x, baseY + 1.40, z));
-                WaypointBannerModel.draw(buffer, matrix, x, baseY, z, facing, phase, waypoint.color, fade,
-                        lowerLight, upperLight);
-
                 BlockPos pos = new BlockPos(waypoint.x, waypoint.y, waypoint.z);
                 var shape = mc.level.getBlockState(pos).getCollisionShape(mc.level, pos);
-                if (!shape.isEmpty()) {
-                    double surfaceY = waypoint.y + shape.max(Direction.Axis.Y) + 0.035;
-                    drawRing(matrix, x, surfaceY, z, waypoint.color, fade);
+                double surfaceY = shape.isEmpty() ? Double.NaN : waypoint.y + shape.max(Direction.Axis.Y) + 0.035;
+                double animationPhase = phase;
+                int color = waypoint.color;
+                if (submit) {
+                    context.submitNodeCollector().submitCustomGeometry(poseStack, RenderTypes.entityTranslucent(BANNER_TEXTURE),
+                            (pose, consumer) -> drawMarker(consumer, pose.pose(), x, baseY, z, facing, animationPhase,
+                                    color, fade, lowerLight, upperLight, surfaceY));
+                } else {
+                    if (buffer == null) buffer = new BufferBuilder(ALLOCATOR, PrimitiveTopology.QUADS, BANNER_VERTEX_FORMAT);
+                    drawMarker(buffer, matrix, x, baseY, z, facing, animationPhase, color, fade, lowerLight, upperLight, surfaceY);
                 }
             }
         } finally {
@@ -157,7 +175,13 @@ public final class WaypointRenderPipeline implements AutoCloseable {
         }
     }
 
-    private void drawRing(Matrix4f matrix, double x, double y, double z, int color, float fade) {
+    private void drawMarker(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z, double facing,
+                            double animationPhase, int color, float fade, int lowerLight, int upperLight, double surfaceY) {
+        WaypointBannerModel.draw(consumer, matrix, x, y, z, facing, animationPhase, color, fade, lowerLight, upperLight);
+        if (!Double.isNaN(surfaceY)) drawRing(consumer, matrix, x, surfaceY, z, color, fade);
+    }
+
+    private void drawRing(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z, int color, float fade) {
         // Gaps in the outer ring leave a clear center and form four cardinal marks.
         int segments = 32;
         int rim = ARGB.srgbLerp(0.25f, color, 0xFFFFE6B5);
@@ -166,32 +190,33 @@ public final class WaypointRenderPipeline implements AutoCloseable {
             double from = i * Math.TAU / segments;
             double to = (i + 1) * Math.TAU / segments;
             if (i % 8 != 3 && i % 8 != 4) {
-                arc(matrix, x, y, z, from, to, 0.36, 0.40, rim, 0.80f * fade);
+                arc(consumer, matrix, x, y, z, from, to, 0.36, 0.40, rim, 0.80f * fade);
             }
-            arc(matrix, x, y + 0.006, z, from, to, 0.25, 0.266, etching, 0.52f * fade);
+            arc(consumer, matrix, x, y + 0.006, z, from, to, 0.25, 0.266, etching, 0.52f * fade);
         }
 
         for (int i = 0; i < 4; i++) {
             double angle = i * Math.PI / 2;
-            arc(matrix, x, y + 0.012, z, angle - 0.05, angle + 0.05, 0.32, 0.48,
+            arc(consumer, matrix, x, y + 0.012, z, angle - 0.05, angle + 0.05, 0.32, 0.48,
                     rim, fade);
         }
     }
 
-    private void arc(Matrix4f matrix, double x, double y, double z, double from, double to,
+    private void arc(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z, double from, double to,
                      double inner, double outer, int color, float fade) {
         double ax = Math.cos(from);
         double az = Math.sin(from);
         double bx = Math.cos(to);
         double bz = Math.sin(to);
-        vertex(matrix, x + ax * inner, y, z + az * inner, color, 0.9f, fade);
-        vertex(matrix, x + ax * outer, y, z + az * outer, color, 0.7f, fade);
-        vertex(matrix, x + bx * outer, y, z + bz * outer, color, 0.7f, fade);
-        vertex(matrix, x + bx * inner, y, z + bz * inner, color, 0.9f, fade);
+        ringVertex(consumer, matrix, x + ax * inner, y, z + az * inner, color, 0.9f, fade);
+        ringVertex(consumer, matrix, x + ax * outer, y, z + az * outer, color, 0.7f, fade);
+        ringVertex(consumer, matrix, x + bx * outer, y, z + bz * outer, color, 0.7f, fade);
+        ringVertex(consumer, matrix, x + bx * inner, y, z + bz * inner, color, 0.9f, fade);
     }
 
-    private void vertex(Matrix4f matrix, double x, double y, double z, int color, float shade, float fade) {
-        buffer.addVertex(matrix, (float) x, (float) y, (float) z).setUv(SOLID_U, SOLID_V).setLight(LightCoordsUtil.FULL_BRIGHT).setColor(
+    private void ringVertex(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z, int color, float shade, float fade) {
+        consumer.addVertex(matrix, (float) x, (float) y, (float) z).setUv(SOLID_U, SOLID_V)
+                .setLight(LightCoordsUtil.FULL_BRIGHT).setOverlay(OverlayTexture.NO_OVERLAY).setNormal(0, 1, 0).setColor(
                 (int) (ARGB.red(color) * shade),
                 (int) (ARGB.green(color) * shade),
                 (int) (ARGB.blue(color) * shade), (int) (255 * fade));

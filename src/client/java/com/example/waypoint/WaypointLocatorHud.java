@@ -92,7 +92,8 @@ public final class WaypointLocatorHud {
             float angle = Mth.wrapDegrees(targetYaw - yaw);
             float targetX = center + Mth.clamp(angle / HALF_VIEW, -1, 1) * (width / 2f - 13);
             if (Math.abs(angle) >= HALF_VIEW) targetX = center + Math.copySign(width / 2f - 3, angle);
-            String key = worldKey + "|" + waypoint.name + "|" + waypoint.x + "," + waypoint.y + "," + waypoint.z;
+            String key = worldKey + "|" + (waypoint.globalId == null
+                    ? waypoint.name + "|" + waypoint.x + "," + waypoint.y + "," + waypoint.z : waypoint.globalId);
             float previous = POSITIONS.getOrDefault(key, targetX);
             // Crossing directly behind the player must not sweep a marker across the center.
             float x = Math.abs(angle) >= HALF_VIEW || Math.abs(targetX - previous) > width * 0.65f ? targetX
@@ -216,7 +217,7 @@ public final class WaypointLocatorHud {
         int count = expanded ? Math.min(4, group.members.size()) : 1;
         for (int i = 0; i < count; i++) {
             Marker marker = group.members.get(i);
-            String name = marker.waypoint.name;
+            String name = marker.waypoint.name == null ? null : marker.waypoint.displayName();
             if (name == null || name.isBlank()) name = Component.translatable("screen.waypointmod.unnamed").getString();
             String suffix = Component.translatable("hud.waypointmod.distance_brackets",
                     Math.round(marker.distance)).getString();

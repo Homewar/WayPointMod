@@ -18,6 +18,24 @@ repositories {
 	// for more information about repositories.
 }
 
+sourceSets.main.java.srcDir('global-core/src/main/java')
+sourceSets.create('globalTest') {
+    java.srcDir('global-core/src/test/java')
+    resources.srcDir('global-core/src/test/resources')
+    compileClasspath += sourceSets.main.output
+    runtimeClasspath += sourceSets.main.output
+}
+
+tasks.register('testGlobalWaypoints', JavaExec) {
+    dependsOn tasks.named('globalTestClasses')
+    classpath = sourceSets.globalTest.runtimeClasspath
+    mainClass = 'org.lmnx.gwp.CoreTest'
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('testGlobalWaypoints')
+}
+
 loom {
 	splitEnvironmentSourceSets()
 
@@ -31,6 +49,7 @@ loom {
 }
 
 dependencies {
+	globalTestImplementation "com.google.code.gson:gson:2.13.2"
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	

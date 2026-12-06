@@ -119,6 +119,9 @@ public final class WaypointStorage {
     }
 
     public static final class Waypoint {
+        transient java.util.UUID globalId;
+
+        String displayName() { return globalId == null ? name : "◎ " + name; }
         public String name;
         public String world;
         public String dimension;
@@ -473,7 +476,7 @@ public final class WaypointStorage {
     }
 
     public static List<Waypoint> listForLocator(Minecraft mc) {
-        List<Waypoint> waypoints = listForCurrentAll(mc);
+        List<Waypoint> waypoints = listForDisplay(mc);
         for (var waypoint : waypoints) {
             if (waypoint.priority) return List.of(waypoint);
         }
@@ -497,6 +500,18 @@ public final class WaypointStorage {
             }
         }
         if (changed) save();
+    }
+
+    static List<Waypoint> listForDisplay(Minecraft mc) {
+        var points = listForCurrentAll(mc);
+        if (mc.level == null) return points;
+        var combined = new ArrayList<>(points);
+        combined.addAll(GlobalWaypointsClient.INSTANCE.list(true));
+        return combined;
+    }
+
+    static List<Waypoint> listForWorldRender(Minecraft mc) {
+        return listForDisplay(mc).stream().filter(w -> !w.hidden).toList();
     }
 
     public static List<Waypoint> listForCurrent(Minecraft mc) {

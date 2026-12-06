@@ -37,6 +37,8 @@ public class WaypointScreen extends Screen {
 
     private WaypointButton addBtn;
     private Button doneBtn;
+    private static final GlobalWaypointsClient GLOBAL = GlobalWaypointsClient.INSTANCE;
+    private int globalGeneration;
     private WaypointButton settingsBtn;
 
     // tabs
@@ -90,6 +92,7 @@ public class WaypointScreen extends Screen {
         search.setBordered(false);
         search.setTextColor(WaypointUi.TEXT);
         search.setHint(Component.translatable("screen.waypointmod.search"));
+        search.setMaxLength(128);
         search.setValue(query);
         search.setResponder(s -> refreshAndLayout()); // without recreating row buttons
         addRenderableWidget(search);
@@ -109,7 +112,6 @@ public class WaypointScreen extends Screen {
                 "screen.waypointmod.tab.fav", b -> setTab(Tab.FAV)));
         tabGlobalBtn = addRenderableWidget(new WaypointButton(listLeft + (tabW + gap) * 3, tabY, tabW, tabH,
                 "screen.waypointmod.tab.global", b -> setTab(Tab.GLOBAL)));
-        tabGlobalBtn.active = false;
         tabGlobalBtn.describe(Component.translatable("screen.waypointmod.tab.global"));
         for (WaypointButton button : List.of(tabAllBtn, tabDeathBtn, tabFavBtn)) {
             button.describe(button.getMessage());
@@ -213,7 +215,11 @@ public class WaypointScreen extends Screen {
             return;
         }
 
-        List<WaypointStorage.Waypoint> all = WaypointStorage.listForCurrentAll(mc);
+        List<WaypointStorage.Waypoint> all = switch (tab) {
+            case GLOBAL -> GLOBAL.list(false);
+            case FAV -> WaypointStorage.listForDisplay(mc);
+            default -> WaypointStorage.listForCurrentAll(mc);
+        };
 
         String q = search.getValue().trim().toLowerCase(Locale.ROOT);
         ArrayList<WaypointStorage.Waypoint> tmp = new ArrayList<>();
@@ -224,7 +230,6 @@ public class WaypointScreen extends Screen {
             if (tab == Tab.DEATH && !isDeath) continue;
             if (tab == Tab.FAV && !w.favorite) continue;
             if (tab == Tab.ALL && isDeath) continue;    // "Метки" без смертей
-            if (tab == Tab.GLOBAL) continue;            // future
 
             String n = (w.name == null ? "" : w.name);
             if (q.isEmpty() || n.toLowerCase(Locale.ROOT).contains(q)) tmp.add(w);
@@ -281,9 +286,20 @@ public class WaypointScreen extends Screen {
 
             r.main.describe(Component.translatable("screen.waypointmod.row.edit", name, w.x, w.y, w.z,
                     Component.translatable("screen.waypointmod.distance_m", dist)));
+            var globalPoint = w.globalId == null ? null : GLOBAL.point(w.globalId);
+            if (globalPoint != null) {
+                r.main.describe(globalDetails(w, globalPoint));
+                r.main.active &= GLOBAL.canChange(globalPoint, org.lmnx.gwp.Wire.EDIT);
+                r.del.visible &= GLOBAL.canChange(globalPoint, org.lmnx.gwp.Wire.DELETE) && !GLOBAL.pending(w.globalId);
+                r.del.active = r.del.visible;
+            }
+            r.send.setGlyph(w.globalId == null ? "\u2709" : "i");
+            r.send.describe(Component.translatable(w.globalId == null ? "screen.waypointmod.action.share" : "gwp.details_button"));
+            r.priority.visible &= w.globalId == null || GLOBAL.canChange(globalPoint, org.lmnx.gwp.Wire.EDIT);
+            r.priority.active = r.priority.visible;
             r.hide.setGlyph(w.hidden ? "○" : "◉");
             r.fav.setGlyph(w.favorite ? "★" : "☆");
-            r.priority.setGlyph(w.priority ? "◆" : "◇");
+            r.priority.setGlyph(w.globalId != null ? "✎" : w.priority ? "◆" : "◇");
             r.hide.selected = !w.hidden;
             r.fav.selected = w.favorite;
             r.priority.selected = w.priority;
@@ -291,7 +307,7 @@ public class WaypointScreen extends Screen {
                     ? "screen.waypointmod.action.show" : "screen.waypointmod.action.hide"));
             r.fav.describe(Component.translatable(w.favorite
                     ? "screen.waypointmod.action.unfavorite" : "screen.waypointmod.action.favorite"));
-            r.priority.describe(Component.translatable(w.priority
+            r.priority.describe(Component.translatable(w.globalId != null ? "gwp.edit" : w.priority
                     ? "screen.waypointmod.action.clear_priority" : "screen.waypointmod.action.priority"));
         }
     }
@@ -311,16 +327,29 @@ public class WaypointScreen extends Screen {
     private void editRowSlot(int slot) {
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null || this.minecraft == null) return;
-        this.minecraft.gui.setScreen(new WaypointEditScreen(this, w.name, cloneWp(w)));
+        if (w.globalId == null) this.minecraft.gui.setScreen(new WaypointEditScreen(this, w.name, cloneWp(w)));
+        else {
+            var point = GLOBAL.point(w.globalId);
+            if (GLOBAL.canChange(point, org.lmnx.gwp.Wire.EDIT))
+                this.minecraft.gui.setScreen(new WaypointEditScreen(this, null, cloneWp(w), point, true));
+        }
     }
 
     private void deleteSlot(int slot) {
         Minecraft mc = Minecraft.getInstance();
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null) return;
+        var original = w.globalId == null ? null : GLOBAL.point(w.globalId);
+        var epoch = GLOBAL.epoch();
         mc.gui.setScreen(new ConfirmScreen(confirmed -> {
-            if (confirmed) WaypointStorage.remove(mc, w.name);
             mc.gui.setScreen(this);
+            if (!confirmed) return;
+            if (w.globalId == null) WaypointStorage.remove(mc, w.name);
+            else if (!java.util.Objects.equals(epoch, GLOBAL.epoch())) GlobalWaypointsClient.feedback("reloaded");
+            else GLOBAL.mutate(org.lmnx.gwp.Wire.Type.DELETE, original, null, error -> {
+                if (error != null) GlobalWaypointsClient.feedback(error);
+            });
+            refreshAndLayout();
         }, Component.translatable("screen.waypointmod.delete_title", w.name),
                 Component.translatable("screen.waypointmod.delete_message"),
                 Component.translatable("screen.waypointmod.delete"),
@@ -331,7 +360,8 @@ public class WaypointScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null) return;
-        WaypointStorage.toggleHidden(mc, w.name);
+        if (w.globalId == null) WaypointStorage.toggleHidden(mc, w.name);
+        else GLOBAL.preference(w, !w.hidden, w.favorite);
         refreshAndLayout();
     }
 
@@ -339,13 +369,18 @@ public class WaypointScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null) return;
-        WaypointStorage.toggleFavorite(mc, w.name);
+        if (w.globalId == null) WaypointStorage.toggleFavorite(mc, w.name);
+        else GLOBAL.preference(w, w.hidden, !w.favorite);
         refreshAndLayout();
     }
 
     private void togglePrioritySlot(int slot) {
         WaypointStorage.Waypoint waypoint = wpForSlot(slot);
         if (waypoint == null) return;
+        if (waypoint.globalId != null) {
+            editRowSlot(slot);
+            return;
+        }
         WaypointStorage.setPriority(Minecraft.getInstance(), waypoint.name, !waypoint.priority);
         refreshAndLayout();
     }
@@ -355,6 +390,11 @@ public class WaypointScreen extends Screen {
         WaypointStorage.Waypoint w = wpForSlot(slot);
         if (w == null) return;
 
+        if (w.globalId != null) {
+            var point = GLOBAL.point(w.globalId);
+            if (point != null && mc.player != null) mc.player.sendSystemMessage(globalDetails(w, point));
+            return;
+        }
         String name = (w.name == null || w.name.isBlank()) ? "wp" : w.name;
         name = name.replaceAll("\\s+", "_");
 
@@ -381,7 +421,7 @@ public class WaypointScreen extends Screen {
         draft.hidden = false;
         draft.favorite = false;
 
-        if (this.minecraft != null) this.minecraft.gui.setScreen(new WaypointEditScreen(this, null, draft));
+        if (this.minecraft != null) this.minecraft.gui.setScreen(new WaypointEditScreen(this, null, draft, null, tab == Tab.GLOBAL));
     }
 
     private boolean handleScroll(double mouseX, double mouseY, double amount) {
@@ -415,6 +455,27 @@ public class WaypointScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        if (globalGeneration != GLOBAL.generation()) {
+            globalGeneration = GLOBAL.generation();
+            refreshAndLayout();
+        }
+    }
+
+    private static boolean sameWorld(WaypointStorage.Waypoint point) {
+        return point.globalId == null || point.world.equals(GLOBAL.currentWorld());
+    }
+
+    private Component globalDetails(WaypointStorage.Waypoint waypoint, org.lmnx.gwp.Wire.Point point) {
+        var details = Component.translatable("gwp.details", waypoint.displayName(), waypoint.world,
+                waypoint.x, waypoint.y, waypoint.z, Component.translatable(point.data().enabled() ? "gwp.enabled" : "gwp.disabled"),
+                point.data().description());
+        if (sameWorld(waypoint)) details.append(" / ").append(Component.literal(
+                distanceLabel((int) Math.round(Math.sqrt(distSq(Minecraft.getInstance(), waypoint))))));
+        return details;
+    }
+
+    @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, this.width, this.height, WaypointUi.SCRIM);
 
@@ -428,7 +489,9 @@ public class WaypointScreen extends Screen {
                 case FAV -> "favorites";
                 default -> "waypoints";
             };
-            String message = Component.translatable("screen.waypointmod.empty." + key).getString();
+            String message = tab == Tab.GLOBAL ? Component.translatable(GLOBAL.statusKey()).getString() + " / "
+                    + Component.translatable("gwp.empty").getString()
+                    : Component.translatable("screen.waypointmod.empty." + key).getString();
             g.textWithWordWrap(font, Component.literal(message), listLeft + 8, listTop + 12,
                     listWidth - 16, WaypointUi.MUTED, false);
         }
@@ -446,7 +509,8 @@ public class WaypointScreen extends Screen {
             int textX = listLeft + 24;
             int textRight = listLeft + r.main.getWidth() - 6;
             int dist = (int) Math.round(Math.sqrt(distSq(Minecraft.getInstance(), r.wp)));
-            String distance = distanceLabel(dist);
+            String distance = sameWorld(r.wp) ? distanceLabel(dist)
+                    : WaypointUi.fit(font, r.wp.world, Math.max(40, font.width(distanceLabel(999))));
             int distanceWidth = font.width(distance);
             int distanceX = textRight - distanceWidth;
             int coordinateRight = textRight - Math.max(distanceWidth, font.width(distanceLabel(999))) - 8;
@@ -454,11 +518,18 @@ public class WaypointScreen extends Screen {
             int cellWidth = Math.min(coordinateCellWidth, (contentWidth - Math.max(24, contentWidth / 4)) / 3);
             int coordinateX = coordinateRight - cellWidth * 3;
 
-            String name = r.wp.name == null ? Component.translatable("screen.waypointmod.unnamed").getString() : r.wp.name;
+            var globalPoint = r.wp.globalId == null ? null : GLOBAL.point(r.wp.globalId);
+            if (globalPoint != null) {
+                textY -= 5;
+                String world = globalPoint.data().world();
+                if (!globalPoint.data().enabled()) world += " / " + Component.translatable("gwp.disabled").getString();
+                g.text(font, WaypointUi.fit(font, world, textRight - textX), textX, textY + 12, WaypointUi.MUTED, false);
+            }
+            String name = r.wp.name == null ? Component.translatable("screen.waypointmod.unnamed").getString() : r.wp.displayName();
             g.text(font, WaypointUi.fit(font, name, coordinateX - textX - 8), textX, textY,
                     r.wp.hidden ? WaypointUi.MUTED : WaypointUi.TEXT, false);
             g.text(font, distance, distanceX, textY, WaypointUi.MUTED, false);
-            drawCoordinates(g, r.wp, coordinateX, centerY - COORDINATE_CELL_H / 2, cellWidth);
+            drawCoordinates(g, r.wp, coordinateX, textY + 4 - COORDINATE_CELL_H / 2, cellWidth);
             r.hide.extractRenderState(g, mouseX, mouseY, partialTick);
             r.fav.extractRenderState(g, mouseX, mouseY, partialTick);
             r.priority.extractRenderState(g, mouseX, mouseY, partialTick);
@@ -488,6 +559,10 @@ public class WaypointScreen extends Screen {
         settingsBtn.extractRenderState(g, mouseX, mouseY, partialTick);
         doneBtn.extractRenderState(g, mouseX, mouseY, partialTick);
 
+        if (tab == Tab.GLOBAL) {
+            String status = WaypointUi.fit(font, Component.translatable(GLOBAL.statusKey()).getString(), listWidth * 2 / 3);
+            g.text(font, status, listRight - font.width(status), 8, WaypointUi.MUTED, false);
+        }
         drawScrollbar(g);
     }
 
@@ -545,6 +620,7 @@ public class WaypointScreen extends Screen {
     }
 
     private static double distSq(Minecraft mc, WaypointStorage.Waypoint w) {
+        if (!sameWorld(w)) return Double.POSITIVE_INFINITY;
         if (mc.player == null) return 0;
         double dx = (w.x + 0.5) - mc.player.getX();
         double dy = (w.y + 0.0) - mc.player.getY();
@@ -568,6 +644,7 @@ public class WaypointScreen extends Screen {
     }
 
     private void setTab(Tab t) {
+        if (t == Tab.GLOBAL) GLOBAL.openGlobalTab();
         if (this.tab == t) return;
         this.tab = t;
         this.scrollY = 0;
@@ -578,7 +655,10 @@ public class WaypointScreen extends Screen {
         if (tabAllBtn != null)   tabAllBtn.selected = (tab == Tab.ALL);
         if (tabDeathBtn != null) tabDeathBtn.selected = (tab == Tab.DEATH);
         if (tabFavBtn != null)   tabFavBtn.selected = (tab == Tab.FAV);
-        if (tabGlobalBtn != null) tabGlobalBtn.active = false;
+        tabGlobalBtn.selected = tab == Tab.GLOBAL;
+        addBtn.visible = tab != Tab.GLOBAL || GLOBAL.canCreate();
+        addBtn.active = addBtn.visible;
+        addBtn.describe(Component.translatable(tab == Tab.GLOBAL ? "gwp.add" : "screen.waypointmod.add"));
     }
 
 }
