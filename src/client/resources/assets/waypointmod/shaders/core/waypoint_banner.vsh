@@ -1,9 +1,9 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
-#include <minecraft:dynamictransforms.glsl>
-#include <minecraft:projection.glsl>
-#include <minecraft:sample_lightmap.glsl>
+#moj_import <minecraft:dynamictransforms.glsl>
+#moj_import <minecraft:projection.glsl>
+#moj_import <minecraft:sample_lightmap.glsl>
 
 uniform sampler2D Sampler2;
 

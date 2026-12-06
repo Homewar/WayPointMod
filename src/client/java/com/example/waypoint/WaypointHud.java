@@ -32,13 +32,13 @@ public final class WaypointHud {
     public static void register() {
         nextPage = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.hud_next",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_PAGEDOWN,
                 CATEGORY));
 
         prevPage = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.hud_prev",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_PAGEUP,
                 CATEGORY));
 

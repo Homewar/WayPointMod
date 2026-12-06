@@ -1,17 +1,17 @@
 package com.example.waypoint;
 
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.buffers.GpuBuffer;
-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
@@ -95,7 +95,7 @@ public final class WaypointRenderPipeline implements AutoCloseable {
             var name = Component.literal(waypoint.name);
             pose.pushPose();
             pose.translate(x - position.x, waypoint.y + 2.46 + 0.045 * Math.sin(phase * 2) - position.y, z - position.z);
-            pose.rotate(camera.rotation());
+            pose.mulPose(camera.rotation());
             pose.scale(0.015f, -0.015f, 0.015f);
             context.submitNodeCollector().submitText(pose, -mc.font.width(name) / 2f, -9,
                     name.getVisualOrderText(), true, Font.DisplayMode.NORMAL, LightCoordsUtil.FULL_BRIGHT,
@@ -267,11 +267,11 @@ public final class WaypointRenderPipeline implements AutoCloseable {
                         OptionalDouble.empty()
                 )) {
 
-            pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+            pass.setPipeline(pipeline);
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform("DynamicTransforms", transforms);
-            pass.setUniform("Sampler0", texture.getTextureView(), texture.getSampler());
-            pass.setUniform("Sampler2", client.gameRenderer.levelLightmap(), texture.getSampler());
+            pass.bindTexture("Sampler0", texture.getTextureView(), texture.getSampler());
+            pass.bindTexture("Sampler2", client.gameRenderer.levelLightmap(), texture.getSampler());
 
             pass.setVertexBuffer(0, vertices.slice());
             pass.setIndexBuffer(indexBuffer.currentBuffer(), drawState.indexType());

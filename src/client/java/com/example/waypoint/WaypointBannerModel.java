@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class WaypointBannerModel {
-    private static final String RESOURCE = "/assets/waypointmod/models/waypoint_banner.json";
+    private static final String RESOURCE = "/assets/waypointmod/waypoint_banner.json";
     private static final double BLOCKBENCH_UNIT = 1.0 / 16.0;
     private static final List<Face> FACES = load();
 
