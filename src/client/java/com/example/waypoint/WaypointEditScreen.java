@@ -52,13 +52,27 @@ public class WaypointEditScreen extends Screen {
     private boolean draggingHue = false;
 
     private int pickerX, pickerY, hueX;
+    private static final GlobalWaypointsClient GLOBAL = GlobalWaypointsClient.INSTANCE;
+    private org.lmnx.gwp.Wire.Point serverPoint;
+    private java.util.UUID serverEpoch;
+    private boolean globalMode, saving;
+    private String serverError;
+    private WaypointButton modeButton;
 
     public WaypointEditScreen(Screen parent, String originalNameOrNull, WaypointStorage.Waypoint draft) {
+        this(parent, originalNameOrNull, draft, null, false);
+    }
+
+    WaypointEditScreen(Screen parent, String originalNameOrNull, WaypointStorage.Waypoint draft,
+                       org.lmnx.gwp.Wire.Point serverPoint, boolean globalMode) {
         super(Component.translatable(originalNameOrNull == null
-                ? "screen.waypointmod.create_title" : "screen.waypointmod.edit_title"));
+                ? (serverPoint == null ? "screen.waypointmod.create_title" : "gwp.edit") : "screen.waypointmod.edit_title"));
         this.parent = parent;
         this.originalNameOrNull = originalNameOrNull;
         this.draft = draft;
+        this.serverPoint = serverPoint;
+        this.serverEpoch = GLOBAL.epoch();
+        this.globalMode = globalMode;
 
         selectColor(draft.color);
     }
@@ -78,14 +92,40 @@ public class WaypointEditScreen extends Screen {
         int inner = panelWidth - 24;
         int positionWidth = Math.min(115, inner / 3);
         int coordWidth = (inner - positionWidth - 18) / 3;
+        int modeWidth = Math.min(108, inner / 2);
+        modeButton = addRenderableWidget(new WaypointButton(left + inner - modeWidth, panelY + 4, modeWidth, 16,
+                "gwp.mode.local", button -> {
+                    if (serverPoint != null) {
+                        var latest = GLOBAL.point(serverPoint.id());
+                        if (GLOBAL.canChange(latest, org.lmnx.gwp.Wire.EDIT)) {
+                            serverPoint = latest;
+                            serverEpoch = GLOBAL.epoch();
+                            serverError = null;
+                        }
+                    } else if (originalNameOrNull == null && (globalMode || GLOBAL.canCreate())) {
+                        globalMode = !globalMode;
+                        serverError = null;
+                    } else {
+                        var original = WaypointStorage.listForCurrentAll(Minecraft.getInstance()).stream()
+                                .filter(w -> originalNameOrNull.equalsIgnoreCase(w.name)).findFirst().orElse(null);
+                        if (original != null) GLOBAL.publish(original);
+                    }
+                    updateMode();
+                }));
 
         name = input(left, panelY + 36, inner, "screen.waypointmod.name", previousName);
+        name.setMaxLength(Math.max(64, previousName.length()));
+        name.setValue(previousName);
         xField = input(left + 15, panelY + 65, coordWidth - 15, "X", previousX);
         yField = input(left + coordWidth + 6 + 15, panelY + 65, coordWidth - 15, "Y", previousY);
         zField = input(left + (coordWidth + 6) * 2 + 15, panelY + 65, coordWidth - 15, "Z", previousZ);
         var positionButton = addRenderableWidget(new WaypointButton(left + inner - positionWidth, panelY + 65,
                 positionWidth, 17, "screen.waypointmod.current_position", b -> useCurrentPosition()));
         positionButton.describe(positionButton.getMessage());
+        if (serverPoint != null && !serverPoint.data().world().equals(GLOBAL.currentWorld())) {
+            positionButton.visible = false;
+            positionButton.active = false;
+        }
         positionButton.setGlyph(Component.translatable("screen.waypointmod.current_position.short").getString());
 
         int footer = panelY + panelHeight - 24;
@@ -137,7 +177,7 @@ public class WaypointEditScreen extends Screen {
         xField.setResponder(value -> validateCoordinates());
         yField.setResponder(value -> validateCoordinates());
         zField.setResponder(value -> validateCoordinates());
-        validateCoordinates();
+        updateMode();
         updateSwatches();
         setInitialFocus(name);
     }
@@ -150,8 +190,29 @@ public class WaypointEditScreen extends Screen {
         return addRenderableWidget(field);
     }
 
+    @Override public void tick() { updateMode(); }
+
+    private boolean maySave() {
+        return !globalMode || (serverPoint == null ? GLOBAL.canCreate() : GLOBAL.canChange(serverPoint, org.lmnx.gwp.Wire.EDIT));
+    }
+
+    private void updateMode() {
+        if (modeButton == null || saveButton == null) return;
+        if (serverPoint != null && !java.util.Objects.equals(serverEpoch, GLOBAL.epoch())) serverError = "conflict";
+        boolean visible = serverPoint == null ? GLOBAL.canCreate() || originalNameOrNull == null && globalMode
+                : "conflict".equals(serverError)
+                && GLOBAL.canChange(serverPoint, org.lmnx.gwp.Wire.EDIT);
+        String label = serverPoint != null ? "gwp.use_revision" : originalNameOrNull != null ? "gwp.make_global"
+                : globalMode ? "gwp.mode.global" : "gwp.mode.local";
+        Component message = Component.translatable(label);
+        if (!message.equals(modeButton.getMessage())) modeButton.describe(message);
+        modeButton.visible = visible;
+        modeButton.active = visible && !saving;
+        validateCoordinates();
+    }
+
     private void validateCoordinates() {
-        saveButton.active = parseInt(xField.getValue()) != null && parseInt(yField.getValue()) != null
+        saveButton.active = !saving && maySave() && !"conflict".equals(serverError) && parseInt(xField.getValue()) != null && parseInt(yField.getValue()) != null
                 && parseInt(zField.getValue()) != null && isValidHex(hexField.getValue());
     }
 
@@ -215,6 +276,27 @@ public class WaypointEditScreen extends Screen {
         String newName = name.getValue().trim();
         if (newName.isEmpty()) newName = (originalNameOrNull != null ? originalNameOrNull : Component.translatable("screen.waypointmod.new").getString());
 
+        if (globalMode) {
+            if (saving || !maySave() || "conflict".equals(serverError)) return;
+            var previous = serverPoint == null ? null : serverPoint.data();
+            var value = new org.lmnx.gwp.Wire.Draft(newName, previous == null ? GLOBAL.currentWorld() : previous.world(),
+                    x, y, z, selectedColor, previous == null ? "default" : previous.icon(),
+                    previous == null ? "" : previous.description(),
+                    previous == null ? org.lmnx.gwp.Wire.Visibility.PUBLIC : previous.visibility(),
+                    previous == null || previous.enabled());
+            saving = true;
+            serverError = null;
+            updateMode();
+            GLOBAL.mutate(serverPoint == null ? org.lmnx.gwp.Wire.Type.CREATE : org.lmnx.gwp.Wire.Type.UPDATE,
+                    serverPoint, value, error -> {
+                        saving = false;
+                        serverError = error;
+                        if (error == null && mc.gui.screen() == this) onClose();
+                        else updateMode();
+                    });
+            return;
+        }
+
         if (originalNameOrNull != null && !originalNameOrNull.equalsIgnoreCase(newName)) {
             WaypointStorage.remove(mc, originalNameOrNull);
         }
@@ -245,7 +327,8 @@ public class WaypointEditScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, WaypointUi.SCRIM);
         WaypointUi.frame(g, panelX, panelY, panelWidth, panelHeight, WaypointUi.PANEL, WaypointUi.BORDER);
-        g.text(font, WaypointUi.fit(font, title.getString(), panelWidth - 24),
+        int titleWidth = panelWidth - 24 - (modeButton.visible ? modeButton.getWidth() + 6 : 0);
+        g.text(font, WaypointUi.fit(font, title.getString(), titleWidth),
                 panelX + 12, panelY + 8, WaypointUi.TEXT, false);
         g.fill(panelX + 12, panelY + 21, panelX + panelWidth - 12, panelY + 22, WaypointUi.DIVIDER);
 
@@ -268,10 +351,13 @@ public class WaypointEditScreen extends Screen {
         g.text(font, Component.translatable("screen.waypointmod.presets"),
                 controlsX, hexField.getY() + 15, WaypointUi.MUTED, false);
         drawPreview(g);
-        if (!saveButton.active) {
+        if (!saveButton.active || serverError != null) {
             String key = isValidHex(hexField.getValue())
                     ? "screen.waypointmod.invalid_coordinates" : "screen.waypointmod.invalid_hex";
-            String error = Component.translatable(key).getString();
+            String error = saving ? Component.translatable("gwp.saving").getString()
+                    : !maySave() ? GlobalWaypointsClient.message("denied").getString()
+                    : serverError != null ? GlobalWaypointsClient.message(serverError).getString()
+                    : Component.translatable(key).getString();
             g.text(font, WaypointUi.fit(font, error, panelWidth - 24), panelX + 12, saveButton.getY() - 10,
                     WaypointUi.DANGER, false);
         }

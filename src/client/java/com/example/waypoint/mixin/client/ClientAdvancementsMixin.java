@@ -13,6 +13,6 @@ public class ClientAdvancementsMixin {
 
     @Inject(method = "update(Lnet/minecraft/network/protocol/game/ClientboundUpdateAdvancementsPacket;)V", at = @At("TAIL"))
     private void waypointmod$onUpdateAdvancements(ClientboundUpdateAdvancementsPacket packet, CallbackInfo ci) {
-        WaypointAutoPoints.onAdvancementProgressUpdate(packet.progress());
+        WaypointAutoPoints.onAdvancementProgressUpdate(packet.getProgress());
     }
 }

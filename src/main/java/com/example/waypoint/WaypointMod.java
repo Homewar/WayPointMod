@@ -13,6 +13,6 @@ public class WaypointMod implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
-		// Intentionally empty.
+		FabricGlobalWaypoints.init();
 	}
 }

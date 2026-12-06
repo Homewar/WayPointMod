@@ -7,6 +7,7 @@ public class WaypointModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         WaypointStorage.load();
+        GlobalWaypointsClient.INSTANCE.init();
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 WaypointCommands.register(dispatcher)  

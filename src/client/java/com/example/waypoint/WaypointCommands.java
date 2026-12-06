@@ -23,6 +23,20 @@ public final class WaypointCommands {
 
     public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher) {
         LiteralCommandNode<FabricClientCommandSource> root = dispatcher.register(literal("wp"));
+        root.addChild(literal("publish").then(argument("name", StringArgumentType.greedyString()).executes(ctx -> {
+            String name = StringArgumentType.getString(ctx, "name").strip();
+            if (name.length() >= 2 && name.startsWith("\"") && name.endsWith("\""))
+                name = name.substring(1, name.length() - 1);
+            final String requested = name;
+            var waypoint = WaypointStorage.listForCurrentAll(Minecraft.getInstance()).stream()
+                    .filter(w -> requested.equalsIgnoreCase(w.name)).findFirst().orElse(null);
+            if (waypoint == null) {
+                GlobalWaypointsClient.feedback("not_found");
+                return 0;
+            }
+            GlobalWaypointsClient.INSTANCE.publish(waypoint);
+            return 1;
+        })).build());
 
         root.addChild(
                 literal("add")

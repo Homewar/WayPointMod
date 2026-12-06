@@ -19,7 +19,7 @@ public final class WaypointGui {
         // Открыть список меток (M)
         openGui = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.open_gui",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_M,
                 WaypointHud.CATEGORY
         ));
@@ -27,7 +27,7 @@ public final class WaypointGui {
         // Быстрое создание метки (B)
         quickCreate = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.waypointmod.quick_create",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_B,
                 WaypointHud.CATEGORY
         ));

@@ -2,7 +2,8 @@ package com.example.waypoint;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
-import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -14,13 +15,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class WaypointBannerModel {
-    private static final String RESOURCE = "/assets/waypointmod/models/waypoint_banner.json";
+    private static final String RESOURCE = "/assets/waypointmod/waypoint_banner.json";
     private static final double BLOCKBENCH_UNIT = 1.0 / 16.0;
     private static final List<Face> FACES = load();
 
     private WaypointBannerModel() {}
 
-    static void draw(BufferBuilder buffer, Matrix4f matrix, double x, double y, double z,
+    static void draw(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z,
                      double facing, double phase, int waypointColor, float fade, int lowerLight, int upperLight) {
         double normalX = Math.cos(facing);
         double normalZ = Math.sin(facing);
@@ -37,12 +38,15 @@ final class WaypointBannerModel {
                     depth += drop * (0.068 * Math.sin(phase * 3 + point.x * 17 - drop * 5)
                             + 0.029 * Math.sin(phase * 2 + drop * 10));
                 }
-                buffer.addVertex(matrix,
+                consumer.addVertex(matrix,
                         (float) (x + point.x * normalZ + depth * normalX),
                         (float) (anchorY + point.y),
                         (float) (z - point.x * normalX + depth * normalZ))
                         .setUv(vertex.u, vertex.v)
                         .setLight(point.y < -0.22 ? lowerLight : upperLight)
+                        .setOverlay(OverlayTexture.NO_OVERLAY)
+                        .setNormal((float) (face.normal.x * normalZ + face.normal.z * normalX), (float) face.normal.y,
+                                (float) (-face.normal.x * normalX + face.normal.z * normalZ))
                         .setColor(ARGB.red(color), ARGB.green(color), ARGB.blue(color), alpha);
             }
         }
@@ -76,7 +80,9 @@ final class WaypointBannerModel {
                         vertices[i] = new Vertex(point(positions.getAsJsonArray(id)).add(origin),
                                 uv.get(0).getAsFloat() / width, uv.get(1).getAsFloat() / height);
                     }
-                    faces.add(new Face(vertices, cloth));
+                    Vec3 corner = vertices[0].position;
+                    Vec3 normal = vertices[1].position.subtract(corner).cross(vertices[2].position.subtract(corner)).normalize();
+                    faces.add(new Face(vertices, cloth, normal));
                 }
             }
             return List.copyOf(faces);
@@ -90,7 +96,7 @@ final class WaypointBannerModel {
                 coordinates.get(2).getAsDouble()).scale(BLOCKBENCH_UNIT);
     }
 
-    private record Face(Vertex[] vertices, boolean cloth) {}
+    private record Face(Vertex[] vertices, boolean cloth, Vec3 normal) {}
 
     private record Vertex(Vec3 position, float u, float v) {}
 }

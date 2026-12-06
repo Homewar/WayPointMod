@@ -5,10 +5,21 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
+import org.lmnx.gwp.Wire;
 
 public final class WaypointClientGameTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
+        String servers = System.getenv("GWP_TEST_PORTS");
+        if (servers != null && !servers.isBlank()) {
+            for (String endpoint : servers.split(",")) testBackend(context, endpoint.strip());
+        }
         try (var world = context.worldBuilder().create()) {
             context.waitFor(client -> hasWaypoint(client, "FirstJoin") && hasWaypoint(client, "WorldSpawn"));
             world.getServer().runCommand("advancement grant @a only minecraft:story/follow_ender_eye");
@@ -51,6 +62,11 @@ public final class WaypointClientGameTest implements FabricClientGameTest {
             context.takeScreenshot("waypoint-banner-close");
             context.waitTicks(7);
             context.takeScreenshot("waypoint-banner-wave");
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            context.waitFor(client -> client.gui.hud.isHidden());
+            context.takeScreenshot("waypoint-banner-hidden-hud");
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            context.waitFor(client -> !client.gui.hud.isHidden());
             world.getServer().runCommand("time set midnight");
             context.waitTicks(25);
             context.takeScreenshot("waypoint-banner-night");
@@ -157,7 +173,179 @@ public final class WaypointClientGameTest implements FabricClientGameTest {
             context.waitFor(client -> hasWaypoint(client, "Entered_the_nether"));
             world.getServer().runCommand("kill @a");
             context.waitFor(client -> hasWaypoint(client, "LastDeath"));
+            if (Boolean.getBoolean("waypointmod.integratedGlobal")) {
+                context.waitFor(client -> GlobalWaypointsClient.INSTANCE.currentWorld() != null, 300);
+            } else {
+                context.waitFor(client -> GlobalWaypointsClient.INSTANCE.statusKey().equals("gwp.status.unsupported"), 300);
+            }
         }
+    }
+
+    private static void testBackend(ClientGameTestContext context, String endpoint) {
+        String[] parts = endpoint.split("/");
+        var clientState = GlobalWaypointsClient.INSTANCE;
+        context.runOnClient(client -> {
+            client.options.chatVisibility().set(net.minecraft.world.entity.player.ChatVisiblity.FULL);
+            String address = "127.0.0.1:" + Integer.parseInt(parts[0]);
+            ConnectScreen.startConnecting(new TitleScreen(), client, ServerAddress.parseString(address),
+                    new ServerData("Waypoint integration", address, ServerData.Type.OTHER), false, null);
+        });
+        context.waitFor(client -> client.player != null && client.level != null, 600);
+        if (parts.length > 1 && parts[1].equals("unsupported")) {
+            context.waitFor(client -> clientState.statusKey().equals("gwp.status.unsupported"), 300);
+            context.runOnClient(Minecraft::disconnectWithSavingScreen);
+            context.waitFor(client -> client.level == null, 300);
+            return;
+        }
+        context.waitFor(client -> clientState.currentWorld() != null, 300);
+        if (parts.length > 1 && parts[1].equals("viewer")) {
+            verifyDeniedPublish(context);
+            context.runOnClient(Minecraft::disconnectWithSavingScreen);
+            context.waitFor(client -> client.level == null, 300);
+            return;
+        }
+        context.waitFor(client -> clientState.canCreate(), 200);
+        if ("true".equals(System.getenv("GWP_TEST_CONSOLE"))
+                && !context.computeOnClient(client -> "minecraft:overworld".equals(clientState.currentWorld()))) {
+            serverControl(context, parts[0], "execute in minecraft:overworld run tp Player0 0 70 0");
+            context.waitFor(client -> "minecraft:overworld".equals(clientState.currentWorld()), 300);
+        }
+        String name = "Integration " + java.util.UUID.randomUUID().toString().substring(0, 8);
+        context.setScreen(WaypointScreen::new);
+        context.waitForScreen(WaypointScreen.class);
+        context.clickScreenButton("screen.waypointmod.tab.global");
+        context.clickScreenButton("gwp.add");
+        context.waitForScreen(WaypointEditScreen.class);
+        context.runOnClient(client -> {
+            var fields = client.gui.screen().children().stream().filter(EditBox.class::isInstance)
+                    .map(EditBox.class::cast).toList();
+            fields.get(0).setValue(name);
+            fields.get(1).setValue("0");
+            fields.get(2).setValue("70");
+            fields.get(3).setValue("0");
+        });
+        context.clickScreenButton("screen.waypointmod.save");
+        context.waitForScreen(WaypointScreen.class);
+        context.waitFor(client -> clientState.list(false).stream().anyMatch(w -> name.equals(w.name)), 200);
+        context.takeScreenshot("global-waypoints-" + parts[0]);
+        var original = context.computeOnClient(client -> clientState.list(false).stream()
+                .filter(w -> name.equals(w.name)).map(w -> clientState.point(w.globalId)).findFirst().orElseThrow());
+        if (java.util.List.of(parts).contains("world") && original.data().world().equals("minecraft:overworld")) {
+            context.setScreen(() -> null);
+            context.waitTicks(30);
+            serverControl(context, parts[0], "execute in minecraft:the_nether run tp Player0 0 100 0");
+            try {
+                context.waitFor(client -> clientState.currentWorld() != null
+                        && !original.data().world().equals(clientState.currentWorld()), 300);
+            } catch (AssertionError timeout) {
+                throw new AssertionError(context.computeOnClient(client ->
+                        "World transition missing: server context=" + clientState.currentWorld() + ", client dimension="
+                                + client.level.dimension().identifier() + ", status=" + clientState.statusKey()), timeout);
+            }
+            if (context.computeOnClient(client -> clientState.list(true).stream().anyMatch(w -> original.id().equals(w.globalId))))
+                throw new AssertionError("Cross-world marker reached the HUD");
+            serverControl(context, parts[0], "execute in minecraft:overworld run tp Player0 0 -59 0");
+            context.waitFor(client -> "minecraft:overworld".equals(clientState.currentWorld()), 300);
+            context.setScreen(WaypointScreen::new);
+            context.waitForScreen(WaypointScreen.class);
+            context.clickScreenButton("screen.waypointmod.tab.global");
+        }
+        serverControl(context, parts[0], "gwp rename " + original.id() + " \"" + name + " edited\"");
+        context.waitFor(client -> clientState.point(original.id()).revision() == 2, 200);
+        int beforeReload = context.computeOnClient(client -> clientState.generation());
+        serverControl(context, parts[0], "gwp reload");
+        context.waitFor(client -> clientState.generation() > beforeReload && clientState.point(original.id()) != null, 200);
+        var conflict = new java.util.concurrent.atomic.AtomicReference<String>();
+        context.runOnClient(client -> clientState.mutate(Wire.Type.UPDATE, original, original.data(),
+                error -> conflict.set(error == null ? "unexpected_success" : error)));
+        context.waitFor(client -> "conflict".equals(conflict.get()), 200);
+        context.runOnClient(client -> client.gui.screen().children().stream()
+                .filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue(name));
+        context.clickScreenButton("gwp.edit");
+        context.waitForScreen(WaypointEditScreen.class);
+        context.runOnClient(client -> client.gui.screen().children().stream()
+                .filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue(name + " GUI"));
+        context.clickScreenButton("screen.waypointmod.save");
+        context.waitForScreen(WaypointScreen.class);
+        context.waitFor(client -> clientState.point(original.id()).revision() == 3, 200);
+        context.clickScreenButton("screen.waypointmod.action.delete");
+        context.waitForScreen(ConfirmScreen.class);
+        context.clickScreenButton("screen.waypointmod.delete");
+        context.waitFor(client -> clientState.point(original.id()) == null, 200);
+
+        String localName = name + " local";
+        context.setScreen(() -> null);
+        context.runOnClient(client -> {
+            var position = original.data();
+            WaypointStorage.set(client, localName, position.x(), position.y(), position.z(), 0xabcdef);
+            client.getConnection().sendCommand("wp publish " + localName);
+        });
+        context.waitForScreen(ConfirmScreen.class);
+        context.runOnClient(client -> {
+            if (!hasWaypoint(client, localName)) throw new AssertionError("Publish removed local original before confirmation");
+        });
+        context.clickScreenButton("screen.waypointmod.cancel");
+        context.waitFor(client -> !(client.gui.screen() instanceof ConfirmScreen), 100);
+        var published = context.computeOnClient(client -> clientState.list(false).stream()
+                .filter(w -> localName.equals(w.name)).findFirst().orElseThrow());
+        serverControl(context, parts[0], "gwp remove " + published.globalId);
+        context.waitFor(client -> clientState.point(published.globalId) == null, 200);
+        context.runOnClient(client -> {
+            if (!hasWaypoint(client, localName)) throw new AssertionError("Publish cancellation removed local original");
+            WaypointStorage.remove(client, localName);
+        });
+        if (parts.length > 1 && parts[1].equals("revoke")) {
+            context.setScreen(WaypointScreen::new);
+            context.waitForScreen(WaypointScreen.class);
+            context.clickScreenButton("screen.waypointmod.tab.global");
+            context.clickScreenButton("gwp.add");
+            context.waitForScreen(WaypointEditScreen.class);
+            context.runOnClient(client -> {
+                client.gui.screen().children().stream().filter(EditBox.class::isInstance)
+                        .map(EditBox.class::cast).findFirst().orElseThrow().setValue("Unsubmitted draft");
+            });
+            serverControl(context, parts[0], "deop Player0");
+            context.waitFor(client -> !clientState.canCreate(), 200);
+            context.waitTicks(1);
+            context.runOnClient(client -> {
+                var widgets = client.gui.screen().children();
+                boolean saveActive = widgets.stream().anyMatch(widget -> widget instanceof WaypointButton button
+                        && button.getMessage().equals(net.minecraft.network.chat.Component.translatable("screen.waypointmod.save"))
+                        && button.active);
+                boolean draftPreserved = widgets.stream().anyMatch(widget -> widget instanceof EditBox field
+                        && "Unsubmitted draft".equals(field.getValue()));
+                if (saveActive || !draftPreserved) throw new AssertionError("Permission loss mishandled the open editor");
+            });
+            context.setScreen(() -> null);
+            verifyDeniedPublish(context);
+        }
+        context.runOnClient(Minecraft::disconnectWithSavingScreen);
+        context.waitFor(client -> client.level == null && clientState.list(false).isEmpty(), 300);
+    }
+
+    private static void serverControl(ClientGameTestContext context, String port, String command) {
+        if ("true".equals(System.getenv("GWP_TEST_CONSOLE"))) {
+            System.out.println("GWP_CONSOLE " + port + " " + command);
+        } else {
+            context.runOnClient(client -> client.getConnection().send(new ServerboundChatCommandPacket(command)));
+        }
+    }
+
+    private static void verifyDeniedPublish(ClientGameTestContext context) {
+        var state = GlobalWaypointsClient.INSTANCE;
+        if (context.computeOnClient(client -> state.canCreate())) throw new AssertionError("Viewer received create permission");
+        String name = "Denied integration publish";
+        context.runOnClient(client -> {
+            var pos = client.player.blockPosition();
+            WaypointStorage.set(client, name, pos.getX(), pos.getY(), pos.getZ(), 0xabcdef);
+            client.getConnection().sendCommand("wp publish " + name);
+        });
+        context.waitTicks(10);
+        context.runOnClient(client -> {
+            if (!hasWaypoint(client, name) || state.list(false).stream().anyMatch(w -> w.name.equals(name)))
+                throw new AssertionError("Denied publication changed local or server state");
+            WaypointStorage.remove(client, name);
+        });
     }
 
     private static boolean hasWaypoint(Minecraft client, String name) {
